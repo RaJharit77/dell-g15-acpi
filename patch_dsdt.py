@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
 r"""
 patch_dsdt.py — Patche une DSDT décompilée (ASL) pour corriger les erreurs
-ACPI du Dell G15 :
+ACPI des Dell G-series (G3, G5, G7, G15, G16) :
 
     ACPI Error: Aborting method \_SB.IETM._OSC due to previous error (AE_NOT_FOUND)
     ACPI BIOS Error (bug): Could not resolve symbol [\_TZ.ETMD], AE_NOT_FOUND
 
-Principe : le BIOS référence des objets AML qui n'existent pas dans la table.
-L'outil détecte ces symboles (déclarations `External` sans définition, appels
-dans le code, ou messages iASL) et injecte des stubs sûrs (Method ou Name)
-dans le scope approprié, ce qui permet à iASL de recompiler la DSDT et au
-noyau de l'évaluer sans AE_NOT_FOUND.
+Principe : le firmware référence des objets AML qui n'existent pas dans la
+table. L'outil détecte ces symboles (déclarations `External` sans définition,
+appels dans le code, ou messages iASL) et injecte des stubs sûrs (Method ou
+Name) dans le scope approprié, ce qui permet à iASL de recompiler la DSDT et
+au noyau de l'évaluer sans AE_NOT_FOUND. La détection est générique : tout
+symbole manquant d'un modèle G-series est traité, pas seulement ETMD.
 
 Usage :
     patch_dsdt.py dsdt.dsl -o dsdt.patched.dsl
@@ -27,8 +28,8 @@ import sys
 from pathlib import Path
 
 BANNER = """/*
- * Stubs ajoutés par patch_dsdt.py (dell-g15-acpi-fix)
- * Corrige : AE_NOT_FOUND sur des symboles référencés par le BIOS Dell G15
+ * Stubs ajoutés par patch_dsdt.py (dell-g15-acpi)
+ * Corrige : AE_NOT_FOUND sur des symboles référencés par le firmware Dell G-series
  * mais absents de la table (ex. \\_TZ.ETMD, appelé depuis \\_SB.IETM._OSC).
  */"""
 

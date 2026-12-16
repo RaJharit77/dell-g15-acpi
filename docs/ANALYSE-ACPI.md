@@ -1,5 +1,12 @@
 # Analyse technique des erreurs ACPI ciblées
 
+## Modèles concernés
+
+Dell G-series : **G3 (3579/3779), G5 (5587/5590/5500), G7 (7588/7700),
+G15 (5510/5511/5515/5520/5525), G16 (7630)**. Le défaut étant dans le
+firmware commun à la gamme, tout modèle G affichant ces messages peut être
+corrigé par l'outil — la correction n'est liée à aucun modèle précis.
+
 ## Les messages
 
 ```
@@ -9,7 +16,7 @@ kernel: ACPI BIOS Error (bug): Could not resolve symbol [\_TZ.ETMD], AE_NOT_FOUN
 
 ## Cause racine
 
-Les firmwares Dell G15 (séries 5511 / 5520 / 5525 notamment) contiennent un
+Les firmwares des Dell G-series (G3/G5/G7/G15/G16 notamment) contiennent un
 périphérique thermique `\_SB.IETM` (*Intel Embedded Thermal Monitor*, utilisé
 par la pile Intel DPTF / Dynamic Tuning). Sa méthode `_OSC` (evaluation de
 capacités OS/firmware) référence l'objet `\_TZ.ETMD` défini dans le *thermal
@@ -42,7 +49,8 @@ Le défaut étant dans le firmware, trois voies existent :
 
 L'outil implémente la troisième : il ne touche **jamais** au firmware ni au
 disque de démarrage autrement que par l'initrd, avec sauvegarde et
-restauration en une commande.
+restauration en une commande (`sudo install.sh --uninstall` retire l'outil ;
+`dell-g15-acpi-fix uninstall` restaure l'initrd).
 
 ### Mécanisme d'override (CONFIG_ACPI_TABLE_UPGRADE)
 

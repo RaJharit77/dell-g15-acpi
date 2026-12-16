@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 #
-# dell-g15-acpi-fix.sh — Diagnostic et correction des erreurs ACPI du Dell G15
+# dell-g15-acpi-fix.sh — Diagnostic et correction des erreurs ACPI des Dell G-series
+#
+# Modèles concernés : G3, G5, G7, G15, G16 (3579/3779, 5587/5590, 5511/5520/5525, 7630…)
 #
 # Erreurs ciblées :
 #   - ACPI Error: Aborting method \_SB.IETM._OSC due to previous error (AE_NOT_FOUND)
 #   - ACPI BIOS Error (bug): Could not resolve symbol [\_TZ.ETMD], AE_NOT_FOUND
+#   - et plus généralement tout symbole AML référencé mais absent de la table
 #
 # Méthode : reconstruction de la table DSDT (override via initrd,
 # CONFIG_ACPI_TABLE_UPGRADE) avec un stub pour les symboles manquants du BIOS.
@@ -14,9 +17,8 @@
 
 set -euo pipefail
 
-readonly VERSION="1.0.0"
+readonly VERSION="1.1.0"
 readonly SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-readonly PATCHER="${SCRIPT_DIR}/patch_dsdt.py"
 readonly WORKDIR="${DELL_G15_ACPI_WORKDIR:-${SCRIPT_DIR}/work}"
 
 readonly TABLES_DIR="${WORKDIR}/tables"
@@ -36,6 +38,22 @@ log()  { printf '\033[1;34m[info]\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m[warn]\033[0m %s\n' "$*" >&2; }
 err()  { printf '\033[1;31m[err]\033[0m  %s\n' "$*" >&2; }
 die()  { err "$*"; exit 1; }
+
+# Localise patch_dsdt.py : à côté du script, via variable d'environnement,
+# ou à son emplacement installé par install.sh.
+resolve_patcher() {
+    local candidate
+    for candidate in \
+        "${SCRIPT_DIR}/patch_dsdt.py" \
+        "${DELL_G15_ACPI_PATCHER:-}" \
+        "/usr/local/share/dell-g15-acpi/patch_dsdt.py" \
+        "${HOME}/.local/share/dell-g15-acpi/patch_dsdt.py"; do
+        [[ -n "${candidate}" && -f "${candidate}" ]] && { printf '%s' "${candidate}"; return 0; }
+    done
+    printf '%s' "${SCRIPT_DIR}/patch_dsdt.py"
+}
+
+readonly PATCHER="$(resolve_patcher)"
 
 need_root() {
     [[ ${EUID} -eq 0 ]] || die "Cette opération requiert les privilèges root (relancez avec sudo)."
@@ -95,6 +113,9 @@ cmd_diagnose() {
     log "Collecte des journaux noyau dans ${DIAG_FILE}"
     {
         echo "=== Diagnostic ACPI — $(date -Is) — noyau $(uname -r) ==="
+        if [[ -r /sys/class/dmi/id/product_name ]]; then
+            echo "Modèle : $(cat /sys/class/dmi/id/product_name 2>/dev/null)"
+        fi
         echo "--- dmesg ---"
         dmesg 2>/dev/null || true
         echo "--- journalctl -k (démarrage courant) ---"
@@ -106,25 +127,29 @@ cmd_diagnose() {
         fi
     } > "${DIAG_FILE}"
 
+    local model
+    model="$(grep -m1 '^Modèle :' "${DIAG_FILE}" | cut -d: -f2- | xargs || true)"
     local ietm etmd other
     ietm=$(grep -c 'Aborting method \\_SB\.IETM\._OSC' "${DIAG_FILE}" || true)
     etmd=$(grep -c 'Could not resolve symbol \[\\_TZ\.ETMD\]' "${DIAG_FILE}" || true)
     other=$(grep -c 'ACPI (BIOS )?Error' "${DIAG_FILE}" || true)
 
-    printf '\nRésumé du diagnostic :\n'
+    printf '\nRésumé du diagnostic (Dell G-series)%s :\n' "${model:+ — ${model}}"
     printf '  \\_SB.IETM._OSC abandonné (AE_NOT_FOUND) : %s occurrence(s)\n' "${ietm}"
     printf '  Symbole manquant \\_TZ.ETMD              : %s occurrence(s)\n' "${etmd}"
     printf '  Autres erreurs ACPI                     : %s ligne(s)\n' "${other}"
 
     if ((etmd > 0)); then
-        printf '\nVerdict : bug connu du BIOS Dell G15 (méthode \\_TZ.ETMD absente).\n'
+        printf '\nVerdict : bug connu du firmware des Dell G-series (méthode \\_TZ.ETMD absente).\n'
         printf 'Ce dépôt corrige ce problème via un override de la DSDT.\n'
-        printf 'Lancez : sudo ./dell-g15-acpi-fix.sh all\n'
+        printf 'Lancez : sudo dell-g15-acpi-fix all   (ou ./dell-g15-acpi-fix.sh all)\n'
     elif ((ietm > 0)); then
         printf '\nVerdict : erreurs \\_SB.IETM._OSC présentes ; lancez « diagnose » sur la\n'
         printf 'machine cible pour confirmer le symbole manquant, puis « all ».\n'
     else
         printf '\nAucune des erreurs ciblées n’a été trouvée dans les journaux.\n'
+        printf 'Si des erreurs « Could not resolve symbol » d’une autre forme apparaissent,\n'
+        printf 'le patcheur les traite aussi automatiquement : lancez « all ».\n'
     fi
     log "Rapport complet : ${DIAG_FILE}"
 }
@@ -266,8 +291,10 @@ cmd_uninstall() {
 
 usage() {
     cat <<'EOF'
-dell-g15-acpi-fix.sh v1.0.0 — Correction des erreurs ACPI du Dell G15
-Cible : \_SB.IETM._OSC (AE_NOT_FOUND) et \_TZ.ETMD (AE_NOT_FOUND)
+dell-g15-acpi-fix.sh v1.1.0 — Correction des erreurs ACPI des Dell G-series
+Modèles : G3, G5, G7, G15, G16 (et modèles proches)
+Cible : \_SB.IETM._OSC (AE_NOT_FOUND), \_TZ.ETMD (AE_NOT_FOUND)
+        et tout symbole AML référencé mais absent de la table
 
 Commandes :
   deps        Vérifie et installe les dépendances (acpica-tools, cpio, python3)
@@ -287,6 +314,10 @@ Exemples :
 
 Variables d'environnement :
   DELL_G15_ACPI_WORKDIR   Répertoire de travail (défaut : ./work)
+  DELL_G15_ACPI_PATCHER   Chemin alternatif vers patch_dsdt.py
+
+Installation système (commande « dell-g15-acpi-fix ») :
+  sudo ./install.sh       puis : sudo dell-g15-acpi-fix all
 EOF
 }
 
