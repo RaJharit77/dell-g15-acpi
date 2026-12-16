@@ -326,4 +326,52 @@ PYEOF
 compile t8 t8.dsl
 pass "test 8 : structure réelle 6163 (scope CMFC + méthode interne) corrigée"
 
+
+# --- Test 9 : Error 6163 — créateurs Create*Field dans la méthode CMFC ------
+
+cat > "${TMP}/t9-in.dsl" <<'EOF'
+DefinitionBlock ("", "DSDT", 2, "DELL  ", "G15DSDT", 0x00000001)
+{
+    Scope (\_SB)
+    {
+        Device (ECDV)
+        {
+            Name (_HID, "PNP0C09")
+            Name (EBUF, Buffer (0x20) {})
+            Method (CMFC, 2, NotSerialized)
+            {
+                CreateDWordField (EBUF, 0x00, DLPN)
+                CreateDWordField (EBUF, 0x04, EBID)
+                CreateDWordField (EBUF, 0x08, IDMN)
+                CreateDWordField (EBUF, 0x0C, IDPC)
+                Store (0x01, DLPN)
+            }
+            Method (GTK, 0, NotSerialized)
+            {
+                Return (\_SB.ECDV.CMFC.DLPN)
+            }
+            Method (GT2, 0, NotSerialized)
+            {
+                Return (CMFC.DLPN + \_SB.ECDV.CMFC.EBID)
+            }
+        }
+    }
+}
+EOF
+cat > "${TMP}/t9.log" <<'EOF'
+Error    6163 -                Object is created temporarily in another method and cannot be accessed ^  (_SB_.ECDV.CMFC.DLPN)
+Error    6163 -                Object is created temporarily in another method and cannot be accessed ^  (_SB_.ECDV.CMFC.EBID)
+Error    6163 -                Object is created temporarily in another method and cannot be accessed ^  (_SB_.ECDV.CMFC.IDMN)
+Error    6163 -                Object is created temporarily in another method and cannot be accessed ^  (_SB_.ECDV.CMFC.IDPC)
+EOF
+python3 "${PATCHER}" "${TMP}/t9-in.dsl" -o "${TMP}/t9.dsl" \
+    --fix-iasl-log "${TMP}/t9.log" > "${TMP}/t9.patch.log" 2>&1 \
+    || fail "patch_dsdt.py (--fix-iasl-log, Create*Field 6163)"
+grep -q "CreateDWordField (EBUF, 0x00, DLPN)" "${TMP}/t9.dsl" \
+    || fail "Create*Field non déplacés (test 9)"
+! grep -Eq '(^|[^_A-Za-z0-9.\\])CMFC\.(DLPN|EBID|IDMN|IDPC)' "${TMP}/t9.dsl" \
+    || fail "références Create*Field non réécrites (test 9)"
+compile t9 t9.dsl
+pass "test 9 : créateurs Create*Field déplacés et recompilation iASL"
+
 printf '\nTous les tests sont passés.\n'
