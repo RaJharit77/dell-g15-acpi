@@ -1,0 +1,51 @@
+# Publication automatique des paquets (.deb .rpm .pkg.tar.zst .tar.gz)
+# à chaque tag v* : construit les artefacts avec packaging/build-packages.sh
+# puis crée la GitHub Release correspondante.
+#
+# Rebuild manuel possible sans tag : onglet Actions → Release → Run workflow.
+
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Récupérer le dépôt (historique complet pour le tag)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Installer les outils de packaging
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y rpm zstd
+
+      - name: Construire les paquets
+        run: ./packaging/build-packages.sh "${GITHUB_REF_NAME#v}"
+
+      - name: Vérifier les sommes de contrôle
+        run: cd dist && sha256sum -c SHA256SUMS
+
+      - name: Publier la GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "${GITHUB_REF_NAME}" dist/* --clobber --repo "${GITHUB_REPOSITORY}"
+          else
+            gh release create "${GITHUB_REF_NAME}" dist/* \
+              --repo "${GITHUB_REPOSITORY}" \
+              --title "${GITHUB_REF_NAME} — Dell G-series ACPI fix" \
+              --latest \
+              --generate-notes
+          fi

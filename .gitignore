@@ -1,2 +1,6 @@
 # Répertoire de travail généré par dell-g15-acpi-fix.sh
 work/
+
+# Artefacts de construction des paquets
+dist/
+__pycache__/
