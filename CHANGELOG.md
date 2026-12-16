@@ -4,6 +4,22 @@ Toutes les évolutions notables de ce projet sont documentées ici.
 Le format s'inspire de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 et la numérotation suit [SemVer](https://semver.org/lang/fr/).
 
+## [1.0.6] - 2026-12-16
+
+### Corrigé
+- **Error iASL 6163 pointée sur les lignes `External` elles-mêmes** (cas
+  réel du G15 5511 : `External (\_SB.PC00.LPCB.ECDV.CMFC.{DLPN,EBID,IDMN,
+  IDPC}, UnknownObj)`) : iASL rejette la déclaration d'un objet qu'il sait
+  créé à l'exécution par une méthode de la table (`CMFC`). Ces `External`
+  obsolètes sont désormais supprimées automatiquement — aucune référence
+  au chemin complet n'existe ailleurs dans la table (vérifié), les
+  références relatives restant couvertes par les `External` courtes
+
+### Ajouté
+- Test 10 : fixture reproduisant la structure exacte (région `DSMP`,
+  `Field` racine, méthode `CMFC` dans `ECDV`, `External` complètes et
+  courtes), avec recompilation iASL vérifiée
+
 ## [1.0.5] - 2026-12-16
 
 ### Corrigé
