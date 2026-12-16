@@ -4,6 +4,17 @@ Toutes les évolutions notables de ce projet sont documentées ici.
 Le format s'inspire de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 et la numérotation suit [SemVer](https://semver.org/lang/fr/).
 
+## [1.0.5] - 2026-12-16
+
+### Corrigé
+- **Error iASL 6163** avec des créateurs de type `CreateField`,
+  `CreateByteField`, `CreateWordField`, `CreateDWordField`, `CreateQWordField`
+  ou `CreateBitField` (typiques du contrôleur EC des Dell G-series : objets
+  `DLPN`, `EBID`, `IDMN`, `IDPC` de `\_SB.PC00.LPCB.ECDV.CMFC`) : la
+  recherche du créateur ne couvrait que `Name`/`OperationRegion`/`Mutex`/
+  `Event`/`BankField`, elle inclut désormais les `Create*Field` et le
+  déplacement au niveau du scope parent est validé par recompilation iASL
+
 ## [1.0.3] - 2026-12-16
 
 ### Corrigé

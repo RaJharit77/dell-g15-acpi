@@ -169,11 +169,18 @@ CREATOR_KEYWORDS = ("Name", "OperationRegion", "Mutex", "Event", "BankField")
 
 
 def find_creator(text: str, leaf: str):
-    """Première définition créant `leaf` (Name, OperationRegion, ...)."""
+    """Première définition créant `leaf` (Name, Create*Field, ...)."""
     for kw in CREATOR_KEYWORDS:
         m = re.search(r"\b" + kw + r"\s*\(\s*" + re.escape(leaf) + r"\s*,", text)
         if m:
             return kw, m
+    m = re.search(
+        r"\bCreate(?:Field|ByteField|WordField|DWordField|QWordField|BitField)"
+        r"\s*\([^,()]*,[^,()]*,\s*" + re.escape(leaf) + r"\s*\)",
+        text,
+    )
+    if m:
+        return "CreateField", m
     return None, None
 
 
