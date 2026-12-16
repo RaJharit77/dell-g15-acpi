@@ -1,0 +1,296 @@
+#!/usr/bin/env python3
+r"""
+patch_dsdt.py — Patche une DSDT décompilée (ASL) pour corriger les erreurs
+ACPI du Dell G15 :
+
+    ACPI Error: Aborting method \_SB.IETM._OSC due to previous error (AE_NOT_FOUND)
+    ACPI BIOS Error (bug): Could not resolve symbol [\_TZ.ETMD], AE_NOT_FOUND
+
+Principe : le BIOS référence des objets AML qui n'existent pas dans la table.
+L'outil détecte ces symboles (déclarations `External` sans définition, appels
+dans le code, ou messages iASL) et injecte des stubs sûrs (Method ou Name)
+dans le scope approprié, ce qui permet à iASL de recompiler la DSDT et au
+noyau de l'évaluer sans AE_NOT_FOUND.
+
+Usage :
+    patch_dsdt.py dsdt.dsl -o dsdt.patched.dsl
+    patch_dsdt.py dsdt.dsl -o dsdt.patched.dsl --symbols _TZ.ETMD
+    patch_dsdt.py dsdt.dsl -o dsdt.patched.dsl --neuter-ietm
+    patch_dsdt.py dsdt.dsl -o dsdt.fix.dsl --fix-iasl-log iasl.log
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+from pathlib import Path
+
+BANNER = """/*
+ * Stubs ajoutés par patch_dsdt.py (dell-g15-acpi-fix)
+ * Corrige : AE_NOT_FOUND sur des symboles référencés par le BIOS Dell G15
+ * mais absents de la table (ex. \\_TZ.ETMD, appelé depuis \\_SB.IETM._OSC).
+ */"""
+
+
+def log(msg: str) -> None:
+    print(f"[info] {msg}")
+
+
+def warn(msg: str) -> None:
+    print(f"[warn] {msg}", file=sys.stderr)
+
+
+# ---------------------------------------------------------------------------
+# Analyse ASL
+# ---------------------------------------------------------------------------
+
+def match_brace(text: str, open_idx: int) -> int:
+    """Indice du '}' fermant correspondant au '{' situé à open_idx."""
+    depth = 0
+    i = open_idx
+    n = len(text)
+    while i < n:
+        c = text[i]
+        if c == '"':  # sauter les chaînes
+            i += 1
+            while i < n and text[i] != '"':
+                i += 2 if text[i] == "\\" else 1
+        elif c == "/" and i + 1 < n and text[i + 1] == "*":  # commentaire bloc
+            i = text.find("*/", i + 2)
+            i = n if i == -1 else i + 1
+        elif c == "/" and i + 1 < n and text[i + 1] == "/":  # commentaire ligne
+            i = text.find("\n", i)
+            if i == -1:
+                break
+        elif c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    raise ValueError("accolade fermante introuvable")
+
+
+def count_call_args(text: str, call_idx: int) -> int:
+    """Nombre d'arguments d'un appel dont '(' est à call_idx."""
+    depth = 0
+    args = 0
+    i = call_idx
+    n = len(text)
+    while i < n:
+        c = text[i]
+        if c == '"':
+            i += 1
+            while i < n and text[i] != '"':
+                i += 2 if text[i] == "\\" else 1
+        elif c == "(":
+            depth += 1
+            if depth == 1 and text[i + 1 : i + 2] == ")":
+                return 0
+        elif c == ")":
+            depth -= 1
+            if depth == 0:
+                return args + 1
+        elif c == "," and depth == 1:
+            args += 1
+        i += 1
+    return args
+
+
+def leaf_name(path: str) -> str:
+    return path.rstrip("\\.").split(".")[-1].strip()
+
+
+def defined_in_dsl(text: str, leaf: str) -> bool:
+    """Vrai si `leaf` est défini quelque part (Method, Name, Device, ...)."""
+    pat = re.compile(
+        r"\b(Method|Name|Device|Scope|Processor|ThermalZone|PowerResource|"
+        r"OperationRegion|Field|Mutex|Event|BankField)\s*\(\s*" + re.escape(leaf) + r"\b"
+    )
+    return bool(pat.search(text))
+
+
+# ---------------------------------------------------------------------------
+# Détection des symboles manquants
+# ---------------------------------------------------------------------------
+
+EXTERNAL_RE = re.compile(
+    r"External\s*\(\s*(\\[^\s(),]*?)\s*,\s*(MethodObj|IntObj|PkgObj|BuffObj|StrObj|UnknownObj)"
+    r"\s*(?:,\s*(\d+))?\s*\)"
+)
+
+
+def detect_missing_symbols(text: str) -> list[str]:
+    """Symboles déclarés External mais jamais définis dans la table."""
+    missing = []
+    seen = set()
+    for m in EXTERNAL_RE.finditer(text):
+        path, kind, argc = m.group(1), m.group(2), m.group(3)
+        leaf = leaf_name(path)
+        if leaf in seen:
+            continue
+        if not defined_in_dsl(text, leaf):
+            seen.add(leaf)
+            missing.append({"path": path, "leaf": leaf, "kind": kind, "argc": argc})
+            log(f"Symbole manquant détecté : {path} ({kind})")
+    return missing
+
+
+def symbols_from_iasl_log(log_text: str) -> list[str]:
+    """Extraire les symboles introuvables d'un journal d'erreurs iASL."""
+    syms = []
+    for m in re.finditer(r"Could not resolve symbol \[(\\[^\]\s]+)\]", log_text):
+        syms.append(m.group(1))
+    for m in re.finditer(r"(?:Undefined|unresolved) symbol[: ]+(\\[\w.]+)", log_text):
+        syms.append(m.group(1))
+    return list(dict.fromkeys(syms))
+
+
+# ---------------------------------------------------------------------------
+# Injection de stubs
+# ---------------------------------------------------------------------------
+
+def insert_into_scope(text: str, scope_path: str, block: str) -> str:
+    """Insère `block` dans Scope(scope_path) existant, sinon ajoute un nouveau scope."""
+    pat = re.compile(r"Scope\s*\(\s*" + re.escape(scope_path) + r"\s*\)")
+    m = pat.search(text)
+    if m:
+        open_idx = text.index("{", m.end())
+        close_idx = match_brace(text, open_idx)
+        return text[:close_idx] + "\n" + block + "\n" + text[close_idx:]
+    return text + f"\n\nScope ({scope_path})\n{{\n{block}\n}}\n"
+
+
+def parent_scope(path: str) -> str:
+    return path.rsplit(".", 1)[0] if "." in path else "\\"
+
+
+def stub_for(sym: dict) -> str:
+    """Bloc ASL définissant un stub pour le symbole donné."""
+    leaf = sym["leaf"]
+    argc_raw = sym.get("argc")
+    call_args = max_call_args_in_text_calls(sym["_text"], leaf)
+    argc = max(int(argc_raw) if argc_raw else 0, call_args)
+
+    is_method = sym["kind"] == "MethodObj" or call_args > 0 or argc_raw
+    if is_method:
+        params = f", {argc}, NotSerialized" if argc else ", 0, NotSerialized"
+        return (
+            f"    Method ({leaf}{params})\n    {{\n"
+            f"        // Stub : valeur neutre pour éviter AE_NOT_FOUND\n"
+            f"        Return (Zero)\n    }}"
+        )
+    return f"    Name ({leaf}, Zero)  // Stub : évite AE_NOT_FOUND"
+
+
+def max_call_args_in_text_calls(text: str, leaf: str) -> int:
+    best = 0
+    pat = re.compile(r"(?<!\w)" + re.escape(leaf) + r"\s*\(")
+    for m in pat.finditer(text):
+        best = max(best, count_call_args(text, m.end() - 1))
+    return best
+
+
+def add_stubs(text: str, symbols: list[dict]) -> tuple[str, list[str]]:
+    added = []
+    for sym in symbols:
+        leaf = sym["leaf"]
+        if defined_in_dsl(text, leaf):
+            log(f"{sym['path']} : déjà défini, stub ignoré")
+            continue
+        sym["_text"] = text
+        block = stub_for(sym)
+        parent = parent_scope(sym["path"])
+        if parent == "\\" or not re.search(r"Scope\s*\(\s*" + re.escape(parent), text):
+            parent = "\\_TZ" if leaf == "ETMD" else "\\"
+        text = insert_into_scope(text, parent, block)
+        added.append(sym["path"])
+        log(f"Stub injecté : {sym['path']} dans {parent}")
+    if added:
+        text = text.rstrip() + "\n\n" + BANNER + "\n"
+    return text, added
+
+
+# ---------------------------------------------------------------------------
+# Neutralisation de \_SB.IETM._OSC (solution radicale, opt-in)
+# ---------------------------------------------------------------------------
+
+def neuter_ietm_osc(text: str) -> str:
+    pat = re.compile(
+        r"(Scope|Device)\s*\(\s*(?:_?SB\.IETM|IETM)\s*\)", re.IGNORECASE
+    )
+    m = pat.search(text)
+    if not m:
+        warn("Périphérique IETM introuvable dans la table : neutralisation impossible.")
+        return text
+    osc = re.compile(r"Method\s*\(\s*_OSC", re.IGNORECASE).search(text, m.end())
+    if not osc:
+        warn("Method _OSC introuvable dans \\_SB.IETM.")
+        return text
+    open_idx = text.index("{", osc.end())
+    close_idx = match_brace(text, open_idx)
+    log("Neutralisation de \\_SB.IETM._OSC (retour neutre Zero)")
+    return text[: open_idx + 1] + "\n        Return (Zero)\n    " + text[close_idx:]
+
+
+# ---------------------------------------------------------------------------
+# Point d'entrée
+# ---------------------------------------------------------------------------
+
+def main() -> int:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("input", help="Fichier DSL d'entrée (dsdt.dsl décompilée)")
+    p.add_argument("-o", "--output", required=True, help="Fichier DSL de sortie")
+    p.add_argument("--symbols", default="", help="Symboles manquants, séparés par des virgules (ex. \\_TZ.ETMD)")
+    p.add_argument("--neuter-ietm", action="store_true",
+                   help="Remplace le corps de \\_SB.IETM._OSC par Return(Zero) (radical)")
+    p.add_argument("--fix-iasl-log", metavar="LOG",
+                   help="Corrige les symboles introuvables signalés dans un journal iASL")
+    p.add_argument("-v", "--verbose", action="store_true")
+    args = p.parse_args()
+
+    src = Path(args.input)
+    text = src.read_text(encoding="utf-8", errors="replace")
+    log(f"Lecture de {src} ({len(text.splitlines())} lignes)")
+
+    symbols: list[dict] = []
+
+    if args.fix_iasl_log:
+        log_text = Path(args.fix_iasl_log).read_text(encoding="utf-8", errors="replace")
+        for path in symbols_from_iasl_log(log_text):
+            leaf = leaf_name(path)
+            if not defined_in_dsl(text, leaf):
+                symbols.append({"path": path, "leaf": leaf, "kind": "UnknownObj", "argc": None})
+                log(f"Symbole iASL manquant : {path}")
+
+    if args.symbols:
+        for path in [s.strip() for s in args.symbols.split(",") if s.strip()]:
+            leaf = leaf_name(path)
+            if not defined_in_dsl(text, leaf):
+                symbols.append({"path": path, "leaf": leaf, "kind": "UnknownObj", "argc": None})
+
+    if not symbols and not args.neuter_ietm:
+        symbols = detect_missing_symbols(text)
+
+    if symbols:
+        text, added = add_stubs(text, symbols)
+        if not added:
+            warn("Aucun stub n'a été ajouté.")
+    else:
+        log("Aucun symbole manquant détecté automatiquement.")
+
+    if args.neuter_ietm:
+        text = neuter_ietm_osc(text)
+
+    if not symbols and not args.neuter_ietm:
+        warn("Rien à corriger : la sortie est identique à l'entrée.")
+
+    Path(args.output).write_text(text, encoding="utf-8")
+    log(f"Écrit : {args.output} ({len(text.splitlines())} lignes)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

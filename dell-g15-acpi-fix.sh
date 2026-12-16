@@ -1,0 +1,321 @@
+#!/usr/bin/env bash
+#
+# dell-g15-acpi-fix.sh — Diagnostic et correction des erreurs ACPI du Dell G15
+#
+# Erreurs ciblées :
+#   - ACPI Error: Aborting method \_SB.IETM._OSC due to previous error (AE_NOT_FOUND)
+#   - ACPI BIOS Error (bug): Could not resolve symbol [\_TZ.ETMD], AE_NOT_FOUND
+#
+# Méthode : reconstruction de la table DSDT (override via initrd,
+# CONFIG_ACPI_TABLE_UPGRADE) avec un stub pour les symboles manquants du BIOS.
+#
+# Usage : ./dell-g15-acpi-fix.sh <commande>
+# Voir ./dell-g15-acpi-fix.sh help
+
+set -euo pipefail
+
+readonly VERSION="1.0.0"
+readonly SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+readonly PATCHER="${SCRIPT_DIR}/patch_dsdt.py"
+readonly WORKDIR="${DELL_G15_ACPI_WORKDIR:-${SCRIPT_DIR}/work}"
+
+readonly TABLES_DIR="${WORKDIR}/tables"
+readonly PATCHED_DIR="${WORKDIR}/patched"
+readonly BUILD_DIR="${WORKDIR}/build"
+readonly DSDT_SRC="${TABLES_DIR}/dsdt.dsl"
+readonly DSDT_PATCHED="${PATCHED_DIR}/dsdt.dsl"
+readonly AML_FILE="${BUILD_DIR}/dsdt.aml"
+readonly OVERRIDE_IMG="${BUILD_DIR}/acpi_override.img"
+readonly DIAG_FILE="${WORKDIR}/diagnostic.txt"
+
+# Avertissements iASL couramment produits par la décompilation de tables OEM
+# (non bloquants pour la validité de l'AML recompilé).
+readonly IASL_FLAGS=(-vw 2085,2098,2118,2123,2130,2183,2184,3079,3082,3083)
+
+log()  { printf '\033[1;34m[info]\033[0m %s\n' "$*"; }
+warn() { printf '\033[1;33m[warn]\033[0m %s\n' "$*" >&2; }
+err()  { printf '\033[1;31m[err]\033[0m  %s\n' "$*" >&2; }
+die()  { err "$*"; exit 1; }
+
+need_root() {
+    [[ ${EUID} -eq 0 ]] || die "Cette opération requiert les privilèges root (relancez avec sudo)."
+}
+
+check_patcher() {
+    [[ -f "${PATCHER}" ]] || die "patch_dsdt.py introuvable à côté de ce script."
+    command -v python3 >/dev/null 2>&1 || die "python3 est requis."
+}
+
+# --- Dépendances -------------------------------------------------------------
+
+DEPS=(acpidump iasl cpio python3)
+
+check_deps() {
+    local missing=()
+    local d
+    for d in "${DEPS[@]}"; do
+        command -v "${d}" >/dev/null 2>&1 || missing+=("${d}")
+    done
+    if ((${#missing[@]})); then
+        err "Dépendances manquantes : ${missing[*]}"
+        printf 'Installation :\n'
+        printf '  Debian/Ubuntu : sudo apt install acpica-tools cpio python3\n'
+        printf '  Fedora        : sudo dnf install acpica-tools cpio python3\n'
+        printf '  Arch          : sudo pacman -S acpica cpio python3\n'
+        return 1
+    fi
+    log "Dépendances OK : acpidump, iasl, cpio, python3"
+}
+
+cmd_deps() {
+    check_deps || {
+        if command -v apt-get >/dev/null 2>&1; then
+            need_root
+            log "Installation via apt…"
+            apt-get update && apt-get install -y acpica-tools cpio python3
+        elif command -v dnf >/dev/null 2>&1; then
+            need_root
+            log "Installation via dnf…"
+            dnf install -y acpica-tools cpio python3
+        elif command -v pacman >/dev/null 2>&1; then
+            need_root
+            log "Installation via pacman…"
+            pacman -Sy --needed --noconfirm acpica cpio python3
+        else
+            die "Aucun gestionnaire de paquets reconnu ; installez les dépendances manuellement."
+        fi
+        check_deps
+    }
+}
+
+# --- Diagnostic --------------------------------------------------------------
+
+cmd_diagnose() {
+    mkdir -p "${WORKDIR}"
+    log "Collecte des journaux noyau dans ${DIAG_FILE}"
+    {
+        echo "=== Diagnostic ACPI — $(date -Is) — noyau $(uname -r) ==="
+        echo "--- dmesg ---"
+        dmesg 2>/dev/null || true
+        echo "--- journalctl -k (démarrage courant) ---"
+        journalctl -k -b --no-pager 2>/dev/null || true
+        echo "--- information BIOS ---"
+        if command -v dmidecode >/dev/null 2>&1 && [[ ${EUID} -eq 0 ]]; then
+            dmidecode -s system-product-name 2>/dev/null || true
+            dmidecode -s bios-version 2>/dev/null || true
+        fi
+    } > "${DIAG_FILE}"
+
+    local ietm etmd other
+    ietm=$(grep -c 'Aborting method \\_SB\.IETM\._OSC' "${DIAG_FILE}" || true)
+    etmd=$(grep -c 'Could not resolve symbol \[\\_TZ\.ETMD\]' "${DIAG_FILE}" || true)
+    other=$(grep -c 'ACPI (BIOS )?Error' "${DIAG_FILE}" || true)
+
+    printf '\nRésumé du diagnostic :\n'
+    printf '  \\_SB.IETM._OSC abandonné (AE_NOT_FOUND) : %s occurrence(s)\n' "${ietm}"
+    printf '  Symbole manquant \\_TZ.ETMD              : %s occurrence(s)\n' "${etmd}"
+    printf '  Autres erreurs ACPI                     : %s ligne(s)\n' "${other}"
+
+    if ((etmd > 0)); then
+        printf '\nVerdict : bug connu du BIOS Dell G15 (méthode \\_TZ.ETMD absente).\n'
+        printf 'Ce dépôt corrige ce problème via un override de la DSDT.\n'
+        printf 'Lancez : sudo ./dell-g15-acpi-fix.sh all\n'
+    elif ((ietm > 0)); then
+        printf '\nVerdict : erreurs \\_SB.IETM._OSC présentes ; lancez « diagnose » sur la\n'
+        printf 'machine cible pour confirmer le symbole manquant, puis « all ».\n'
+    else
+        printf '\nAucune des erreurs ciblées n’a été trouvée dans les journaux.\n'
+    fi
+    log "Rapport complet : ${DIAG_FILE}"
+}
+
+# --- Extraction des tables ACPI ----------------------------------------------
+
+cmd_extract() {
+    check_deps
+    mkdir -p "${TABLES_DIR}"
+    log "Extraction des tables ACPI (acpidump) dans ${TABLES_DIR}"
+    (cd "${TABLES_DIR}" && acpidump -b)
+    [[ -f "${TABLES_DIR}/dsdt.dat" ]] || die "dsdt.dat introuvable après acpidump."
+    log "Décompilation de la DSDT (iasl -d)…"
+    (cd "${TABLES_DIR}" && iasl -d dsdt.dat) || die "Échec de la décompilation de la DSDT."
+    [[ -f "${DSDT_SRC}" ]] || die "${DSDT_SRC} introuvable."
+    log "DSDT décompilée : ${DSDT_SRC} ($(wc -l < "${DSDT_SRC}") lignes)"
+}
+
+# --- Patch -------------------------------------------------------------------
+
+cmd_patch() {
+    check_patcher
+    [[ -f "${DSDT_SRC}" ]] || die "DSDT non extraite : lancez d'abord « extract »."
+    mkdir -p "${PATCHED_DIR}"
+    log "Application du patch Python…"
+    python3 "${PATCHER}" "${DSDT_SRC}" -o "${DSDT_PATCHED}" "$@"
+    [[ -s "${DSDT_PATCHED}" ]] || die "Le patch n'a produit aucun fichier."
+    log "DSDT patchée : ${DSDT_PATCHED}"
+}
+
+# --- Compilation + image d'override -------------------------------------------
+
+cmd_build() {
+    check_deps
+    [[ -f "${DSDT_PATCHED}" ]] || die "DSDT patchée absente : lancez d'abord « patch »."
+    mkdir -p "${BUILD_DIR}"
+
+    local attempt
+    for attempt in 1 2 3; do
+        log "Compilation iASL (tentative ${attempt}/3)…"
+        if iasl "${IASL_FLAGS[@]}" -p "${BUILD_DIR}/dsdt" "${DSDT_PATCHED}" \
+                > "${BUILD_DIR}/iasl.log" 2>&1; then
+            break
+        fi
+        if ((attempt == 3)); then
+            err "Compilation iASL en échec après 3 tentatives. Journal : ${BUILD_DIR}/iasl.log"
+            tail -n 25 "${BUILD_DIR}/iasl.log" >&2 || true
+            exit 1
+        fi
+        log "Tentative de correction automatique des symboles signalés par iASL…"
+        python3 "${PATCHER}" "${DSDT_PATCHED}" -o "${DSDT_PATCHED}.fix" \
+            --fix-iasl-log "${BUILD_DIR}/iasl.log" || break
+        mv "${DSDT_PATCHED}.fix" "${DSDT_PATCHED}"
+    done
+
+    [[ -f "${AML_FILE}" ]] || die "${AML_FILE} introuvable après compilation."
+    log "AML compilé : ${AML_FILE}"
+
+    log "Construction de l'image cpio d'override…"
+    local cpio_root="${BUILD_DIR}/cpio"
+    rm -rf "${cpio_root}"
+    mkdir -p "${cpio_root}/kernel/firmware/acpi"
+    cp "${AML_FILE}" "${cpio_root}/kernel/firmware/acpi/dsdt.aml"
+    (cd "${cpio_root}" && find kernel | cpio -H newc --create) > "${OVERRIDE_IMG}"
+    log "Image d'override prête : ${OVERRIDE_IMG} ($(wc -c < "${OVERRIDE_IMG}") octets)"
+    printf '\nPour l’appliquer : sudo ./dell-g15-acpi-fix.sh install\n'
+}
+
+# --- Installation / désinstallation -------------------------------------------
+
+find_initrd() {
+    local krel
+    krel="$(uname -r)"
+    local candidate
+    for candidate in \
+        "/boot/initrd.img-${krel}" \
+        "/boot/initramfs-${krel}.img" \
+        "/boot/initramfs-linux.img" \
+        "/boot/initrd"; do
+        [[ -f "${candidate}" ]] && { printf '%s' "${candidate}"; return 0; }
+    done
+    return 1
+}
+
+check_kernel_support() {
+    local krel conf
+    krel="$(uname -r)"
+    conf="/boot/config-${krel}"
+    local ok=unknown
+    if [[ -r "${conf}" ]]; then
+        grep -q '^CONFIG_ACPI_TABLE_UPGRADE=y' "${conf}" && ok=yes || ok=no
+    elif [[ -r /proc/config.gz ]]; then
+        zgrep -q '^CONFIG_ACPI_TABLE_UPGRADE=y' /proc/config.gz && ok=yes || ok=no
+    fi
+    if [[ "${ok}" == "no" ]]; then
+        die "Le noyau ${krel} n'a pas CONFIG_ACPI_TABLE_UPGRADE : l'override via initrd est impossible."
+    fi
+    [[ "${ok}" == "yes" ]] && log "Noyau compatible (CONFIG_ACPI_TABLE_UPGRADE=y)."
+}
+
+cmd_install() {
+    need_root
+    check_deps
+    check_kernel_support
+    [[ -f "${OVERRIDE_IMG}" ]] || die "Image d'override absente : lancez d'abord « build »."
+
+    local initrd
+    initrd="$(find_initrd)" || die "initrd introuvable sous /boot pour le noyau $(uname -r)."
+    local backup="${initrd}.bak-acpi-fix"
+    if [[ ! -f "${backup}" ]]; then
+        log "Sauvegarde de l'initrd : ${backup}"
+        cp -a "${initrd}" "${backup}"
+    else
+        log "Sauvegarde existante conservée : ${backup}"
+    fi
+
+    if grep -qa 'kernel/firmware/acpi/' "${initrd}" 2>/dev/null; then
+        warn "Un override ACPI semble déjà présent dans ${initrd} ; il sera suivi du nouveau."
+    fi
+    log "Ajout de l'override à ${initrd}…"
+    cat "${OVERRIDE_IMG}" >> "${initrd}"
+    log "Installation terminée. Redémarrez, puis vérifiez avec « diagnose »."
+    warn "Toute régénération de l'initrd (update-initramfs, dracut, mkinitcpio)"
+    warn "retirera l'override : relancez « install » ensuite."
+}
+
+cmd_uninstall() {
+    need_root
+    local initrd
+    initrd="$(find_initrd)" || die "initrd introuvable sous /boot pour le noyau $(uname -r)."
+    local backup="${initrd}.bak-acpi-fix"
+    [[ -f "${backup}" ]] || die "Aucune sauvegarde (${backup}) : rien à restaurer."
+    log "Restauration de ${initrd} depuis ${backup}"
+    cp -a "${backup}" "${initrd}"
+    log "Désinstallation terminée. Redémarrez pour revenir à la DSDT d'origine."
+}
+
+# --- Aide ---------------------------------------------------------------------
+
+usage() {
+    cat <<'EOF'
+dell-g15-acpi-fix.sh v1.0.0 — Correction des erreurs ACPI du Dell G15
+Cible : \_SB.IETM._OSC (AE_NOT_FOUND) et \_TZ.ETMD (AE_NOT_FOUND)
+
+Commandes :
+  deps        Vérifie et installe les dépendances (acpica-tools, cpio, python3)
+  diagnose    Analyse dmesg/journalctl et produit work/diagnostic.txt
+  extract     Extrait et décompile la DSDT depuis la machine courante (root requis)
+  patch       Corrige la DSDT décompilée (arguments transmis à patch_dsdt.py)
+  build       Compile la DSDT corrigée et construit l'image d'override cpio
+  install     Ajoute l'override à l'initrd du noyau courant (root requis)
+  uninstall   Restaure l'initrd depuis la sauvegarde (root requis)
+  all         deps + diagnose + extract + patch + build + install (root requis)
+  help        Affiche cette aide
+
+Exemples :
+  sudo ./dell-g15-acpi-fix.sh diagnose
+  sudo ./dell-g15-acpi-fix.sh all
+  ./dell-g15-acpi-fix.sh patch --neuter-ietm     # solution radicale (voir README)
+
+Variables d'environnement :
+  DELL_G15_ACPI_WORKDIR   Répertoire de travail (défaut : ./work)
+EOF
+}
+
+cmd_all() {
+    check_deps || cmd_deps
+    cmd_diagnose
+    need_root
+    cmd_extract
+    cmd_patch
+    cmd_build
+    cmd_install
+    log "Terminé. Redémarrez puis relancez : sudo ./dell-g15-acpi-fix.sh diagnose"
+}
+
+main() {
+    local cmd="${1:-help}"
+    shift || true
+    case "${cmd}" in
+        deps)       cmd_deps ;;
+        diagnose)   cmd_diagnose ;;
+        extract)    need_root; cmd_extract ;;
+        patch)      cmd_patch "$@" ;;
+        build)      cmd_build ;;
+        install)    cmd_install ;;
+        uninstall)  cmd_uninstall ;;
+        all)        cmd_all "$@" ;;
+        help|-h|--help) usage ;;
+        *) err "Commande inconnue : ${cmd}"; usage; exit 1 ;;
+    esac
+}
+
+main "$@"
