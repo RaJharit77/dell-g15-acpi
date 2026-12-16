@@ -108,6 +108,11 @@ selon les formats souhaités — les formats dont l'outil manque sont ignorés) 
 ./packaging/build-packages.sh          # → dist/ (.deb .rpm .pkg.tar.zst .tar.gz)
 ```
 
+Les releases sont aussi produites **automatiquement** par GitHub Actions
+(`.github/workflows/release.yml`) : pousser un tag `v*` (ex. `git tag v1.1.1
+&& git push origin v1.1.1`) construit les paquets et publie la release avec
+les artefacts.
+
 ## Utilisation rapide
 
 ```bash
