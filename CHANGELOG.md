@@ -8,16 +8,20 @@ et la numérotation suit [SemVer](https://semver.org/lang/fr/).
 
 ### Corrigé
 - **Error iASL 6163** (*Object is created temporarily in another method*) :
-  le mode `--fix-iasl-log` déplace désormais automatiquement les objets
-  `Name (...)` créés dans une méthode mais référencés depuis d'autres
-  méthodes (cas concret : `DLPN`, `EBID`, `IDMN`, `IDPC` de
-  `\_SB.PC00.LPCB.ECDV.CMFC` sur un Dell G15 5511) et réécrit les
-  références — les `External` ne suffisent pas, validé expérimentalement
+  le mode `--fix-iasl-log` localise désormais la définition créant l'objet
+  (`Name`, `OperationRegion`, `Mutex`, `Event`, `BankField`) où qu'elle soit
+  dans la table, la déplace hors de la méthode qui la contient et réécrit
+  toutes les références (relatives et absolues) vers le chemin absolu
+  résultant — cas concret : `DLPN`, `EBID`, `IDMN`, `IDPC` de
+  `\_SB.PC00.LPCB.ECDV.CMFC` sur un Dell G15 5511, où `CMFC` est un scope
+  contenant la méthode créatrice ; les `External` ne suffisent pas,
+  validé par recompilation iASL
 - `install.sh` : numéro de version aligné (affichait encore 1.0.0)
 
 ### Ajouté
-- Test 7 : fixture reproduisant les 4 Error 6163 de la machine réelle,
-  avec recompilation iASL vérifiée
+- Tests 7 et 8 : fixtures reproduisant les 4 Error 6163 de la machine
+  réelle (méthode créatrice directe, puis scope `CMFC` avec méthode
+  interne et méthode homonyme leurres), avec recompilation iASL vérifiée
 
 ## [1.0.2] - 2026-12-16
 
