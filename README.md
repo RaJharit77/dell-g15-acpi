@@ -51,27 +51,10 @@ sudo pacman -S acpica cpio python3
 
 ## Installation
 
-### Via les paquets de la [page Releases](https://github.com/RaJharit77/dell-g15-acpi/releases)
-
-```bash
-# Debian, Ubuntu, Mint, Pop!_OS… (résout automatiquement acpica-tools, cpio, python3)
-sudo apt install ./dell-g15-acpi_1.1.0_all.deb
-
-# Fedora, RHEL, CentOS, openSUSE
-sudo dnf install ./dell-g15-acpi-1.1.0-1.noarch.rpm
-# ou : sudo zypper install ./dell-g15-acpi-1.1.0-1.noarch.rpm
-
-# Arch, Manjaro, EndeavourOS
-sudo pacman -U dell-g15-acpi-1.1.0-1-any.pkg.tar.zst
-
-# Toute autre distribution : archive + installation manuelle
-tar -xzf dell-g15-acpi-1.1.0.tar.gz
-cd dell-g15-acpi-1.1.0 && sudo ./install.sh
-```
-
-Vérifiez les fichiers avec `SHA256SUMS` fourni dans la release.
-
-### Depuis le dépôt (git)
+Cet outil étant spécifique à un défaut de firmware ponctuel, il s'installe
+directement depuis le dépôt — aucune inscription dans les dépôts de paquets
+n'est nécessaire, et `install.sh` fonctionne de manière identique sur toutes
+les distributions (Debian, Ubuntu, Fedora, Arch, openSUSE…) :
 
 ```bash
 git clone https://github.com/RaJharit77/dell-g15-acpi.git
@@ -98,20 +81,10 @@ sudo ./install.sh --uninstall
 et installe la documentation. L'outil installé retrouve `patch_dsdt.py`
 automatiquement (variable `DELL_G15_ACPI_PATCHER` également disponible).
 
-### Reconstruire les paquets
-
-Les paquets sont régénérables depuis le dépôt avec
-`packaging/build-packages.sh` (nécessite `dpkg-deb`, `rpmbuild`, `tar` + `zstd`
-selon les formats souhaités — les formats dont l'outil manque sont ignorés) :
-
-```bash
-./packaging/build-packages.sh          # → dist/ (.deb .rpm .pkg.tar.zst .tar.gz)
-```
-
-Les releases sont aussi produites **automatiquement** par GitHub Actions
-(`.github/workflows/release.yml`) : pousser un tag `v*` (ex. `git tag v1.1.1
-&& git push origin v1.1.1`) construit les paquets et publie la release avec
-les artefacts.
+Pour suivre les mises à jour de l'outil : `git pull` puis relancez
+`sudo ./install.sh`. Les tags (`v*`) de ce dépôt marquent les versions
+stables ; les archives sources correspondantes sont disponibles sur la
+[page Releases](https://github.com/RaJharit77/dell-g15-acpi/releases).
 
 ## Utilisation rapide
 
