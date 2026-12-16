@@ -1,0 +1,48 @@
+# CI du dépôt dell-g15-acpi : lint des scripts shell, vérification Python
+# et tests fonctionnels du patcheur (recompilation iASL d'une DSDT de test).
+#
+# La release n'est pas automatisée ici : publiez une release depuis la page
+# Releases en choisissant le tag souhaité.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: Lint (shellcheck, bash -n, py_compile)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: shellcheck
+        run: shellcheck -S warning dell-g15-acpi-fix.sh install.sh tests/run-tests.sh
+
+      - name: Syntaxe bash
+        run: |
+          bash -n dell-g15-acpi-fix.sh
+          bash -n install.sh
+          bash -n tests/run-tests.sh
+
+      - name: Syntaxe Python
+        run: python3 -m py_compile patch_dsdt.py && rm -rf __pycache__
+
+  test:
+    name: Tests du patcheur (iASL)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Installer les outils ACPI
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y acpica-tools
+
+      - name: Exécuter la suite de tests
+        run: ./tests/run-tests.sh

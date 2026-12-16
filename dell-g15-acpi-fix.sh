@@ -15,10 +15,15 @@
 # Usage : ./dell-g15-acpi-fix.sh <commande>
 # Voir ./dell-g15-acpi-fix.sh help
 
+# Typographie française : apostrophes courbes volontaires dans les chaînes
+# simple-quoted (une apostrophe droite y terminerait la chaîne).
+# shellcheck disable=SC1112
 set -euo pipefail
 
-readonly VERSION="1.0.0"
-readonly SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+VERSION="1.0.0"
+readonly VERSION
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+readonly SCRIPT_DIR
 readonly WORKDIR="${DELL_G15_ACPI_WORKDIR:-${SCRIPT_DIR}/work}"
 
 readonly TABLES_DIR="${WORKDIR}/tables"
@@ -32,6 +37,7 @@ readonly DIAG_FILE="${WORKDIR}/diagnostic.txt"
 
 # Avertissements iASL couramment produits par la décompilation de tables OEM
 # (non bloquants pour la validité de l'AML recompilé).
+# shellcheck disable=SC2054  # iASL accepte une liste d'IDs séparés par des virgules
 readonly IASL_FLAGS=(-vw 2085,2098,2118,2123,2130,2183,2184,3079,3082,3083)
 
 log()  { printf '\033[1;34m[info]\033[0m %s\n' "$*"; }
@@ -54,7 +60,8 @@ resolve_patcher() {
     printf '%s' "${SCRIPT_DIR}/patch_dsdt.py"
 }
 
-readonly PATCHER="$(resolve_patcher)"
+PATCHER="$(resolve_patcher)"
+readonly PATCHER
 
 need_root() {
     [[ ${EUID} -eq 0 ]] || die "Cette opération requiert les privilèges root (relancez avec sudo)."
@@ -291,8 +298,8 @@ cmd_uninstall() {
 # --- Aide ---------------------------------------------------------------------
 
 usage() {
-    cat <<'EOF'
-dell-g15-acpi-fix.sh v1.0.0 — Correction des erreurs ACPI des Dell G-series
+    cat <<EOF
+dell-g15-acpi-fix.sh v${VERSION} — Correction des erreurs ACPI des Dell G-series
 Modèles : G3, G5, G7, G15, G16 (et modèles proches)
 Cible : \_SB.IETM._OSC (AE_NOT_FOUND), \_TZ.ETMD (AE_NOT_FOUND)
         et tout symbole AML référencé mais absent de la table
