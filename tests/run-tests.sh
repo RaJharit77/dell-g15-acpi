@@ -374,4 +374,70 @@ grep -q "CreateDWordField (EBUF, 0x00, DLPN)" "${TMP}/t9.dsl" \
 compile t9 t9.dsl
 pass "test 9 : créateurs Create*Field déplacés et recompilation iASL"
 
+
+# --- Test 10 : Error 6163 sur les External elles-mêmes (cas réel G15 5511) ---
+# Les objets sont créés à l'exécution par la méthode CMFC (Field interne
+# rehoisé par le désassembleur) ; iASL rejette les External qui les
+# déclarent : elles doivent être supprimées.
+
+cat > "${TMP}/t10-in.dsl" <<'EOF'
+DefinitionBlock ("", "DSDT", 2, "DELL  ", "G15DSDT", 0x00000001)
+{
+    External (_SB_.PC00.LPCB.ECDV.CMFC.DLPN, UnknownObj)
+    External (_SB_.PC00.LPCB.ECDV.CMFC.EBID, UnknownObj)
+    External (_SB_.PC00.LPCB.ECDV.CMFC.IDMN, UnknownObj)
+    External (_SB_.PC00.LPCB.ECDV.CMFC.IDPC, UnknownObj)
+    External (IDMN, IntObj)
+    External (IDPC, IntObj)
+    External (EBID, IntObj)
+    External (DLPN, IntObj)
+    OperationRegion (DSMP, SystemMemory, 0x67CC0000, 0x030D)
+    Field (DSMP, AnyAcc, Lock, Preserve)
+    {
+        DSPH,   32,
+        IDMN,   16,
+        IDPC,   16,
+        DLPN,   40,
+        EBID,   8
+    }
+    Scope (\_SB)
+    {
+        Device (PC00)
+        {
+            Name (_HID, "PNP0A08")
+            Device (LPCB)
+            {
+                Name (_HID, "PNP0C01")
+                Device (ECDV)
+                {
+                    Name (_HID, "PNP0C09")
+                    Method (CMFC, 4, Serialized)
+                    {
+                        Name (RTVL, Package (0x04) { Zero, Zero, Zero, Zero })
+                        RTVL [One] = IDMN
+                        RTVL [0x02] = (DLPN >> 0x08)
+                        RTVL [0x03] = EBID
+                    }
+                }
+            }
+        }
+    }
+}
+EOF
+cat > "${TMP}/t10.log" <<'EOF'
+Error    6163 -                Object is created temporarily in another method and cannot be accessed ^  (_SB_.PC00.LPCB.ECDV.CMFC.DLPN)
+Error    6163 -                Object is created temporarily in another method and cannot be accessed ^  (_SB_.PC00.LPCB.ECDV.CMFC.EBID)
+Error    6163 -                Object is created temporarily in another method and cannot be accessed ^  (_SB_.PC00.LPCB.ECDV.CMFC.IDMN)
+Error    6163 -                Object is created temporarily in another method and cannot be accessed ^  (_SB_.PC00.LPCB.ECDV.CMFC.IDPC)
+EOF
+python3 "${PATCHER}" "${TMP}/t10-in.dsl" -o "${TMP}/t10.dsl" \
+    --fix-iasl-log "${TMP}/t10.log" > "${TMP}/t10.patch.log" 2>&1 \
+    || fail "patch_dsdt.py (--fix-iasl-log, External obsolètes)"
+! grep -q "External (_SB_.PC00.LPCB.ECDV.CMFC." "${TMP}/t10.dsl" \
+    || fail "External obsolètes non supprimées (test 10)"
+grep -q "External (IDMN, IntObj)" "${TMP}/t10.dsl" \
+    || fail "External courtes supprimées par erreur (test 10)"
+compile t10 t10.dsl
+pass "test 10 : External obsolètes supprimées et recompilation iASL"
+
 printf '\nTous les tests sont passés.\n'

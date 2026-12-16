@@ -220,10 +220,23 @@ def rewrite_object_references(text: str, old_segs: list[str], new_segs: list[str
     return text, total
 
 
+def stale_external_declaration_re(segs: list[str]) -> re.Pattern:
+    """External obsolète : iASL rejette la déclaration d'un objet qu'il sait
+    créé à l'exécution par une méthode de la table (Error 6163 pointée sur
+    la ligne External elle-même)."""
+    first = segs[0]
+    first_pat = "(?:" + re.escape(first) + ")_?" if first == "_SB" else re.escape(first)
+    body = "".join(r"\." + re.escape(s) for s in segs[1:])
+    return re.compile(
+        r"(?m)^[ \t]*External\s*\(\s*\\?" + first_pat + body
+        + r"\s*,\s*\w+\s*\)[ \t]*(?://[^\n]*)?\n?"
+    )
+
+
 def fix_temporary_objects(text: str, paths: list[str]) -> str:
-    """Corrige les Error 6163 : déplace la définition créant l'objet hors de
-    la méthode qui la contient et réécrit les références vers le chemin
-    absolu résultant (les `External` ne suppriment pas l'erreur)."""
+    """Corrige les Error 6163 : supprime les External obsolètes pointées par
+    iASL, sinon déplace la définition créant l'objet hors de la méthode qui
+    la contient et réécrit les références vers le chemin absolu résultant."""
     for path in paths:
         segs = path.lstrip("\\").split(".")
         segs = [s[:-1] if len(s) == 4 and s.endswith("_") else s for s in segs]
@@ -231,6 +244,11 @@ def fix_temporary_objects(text: str, paths: list[str]) -> str:
             warn(f"6163 : chemin inattendu, ignoré : {path}")
             continue
         leaf, method_leaf = segs[-1], segs[-2]
+
+        text, n_ext = stale_external_declaration_re(segs).subn("", text)
+        if n_ext:
+            log(f"6163 : {n_ext} External obsolète(s) supprimé(s) : {path}")
+            continue
 
         kw, m = find_creator(text, leaf)
         if not m:
