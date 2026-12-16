@@ -20,9 +20,9 @@
 # shellcheck disable=SC1112
 set -euo pipefail
 
-VERSION="1.0.1"
+VERSION="1.0.2"
 readonly VERSION
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 readonly SCRIPT_DIR
 readonly WORKDIR="${DELL_G15_ACPI_WORKDIR:-${SCRIPT_DIR}/work}"
 
@@ -182,8 +182,19 @@ cmd_patch() {
     check_patcher
     [[ -f "${DSDT_SRC}" ]] || die "DSDT non extraite : lancez d'abord « extract »."
     mkdir -p "${PATCHED_DIR}"
+
+    local pass_args=("$@")
+    if [[ -f "${DIAG_FILE}" ]] && ! printf '%s\n' "${pass_args[@]+"${pass_args[@]}"}" | grep -q -- '--symbols'; then
+        local diag_syms
+        diag_syms="$(sed -n 's/.*Could not resolve symbol \[\([^]]*\)\].*/\1/p' "${DIAG_FILE}" 2>/dev/null | sort -u | paste -sd, - || true)"
+        if [[ -n "${diag_syms}" ]]; then
+            log "Symboles manquants issus du diagnostic : ${diag_syms}"
+            pass_args+=(--symbols "${diag_syms}")
+        fi
+    fi
+
     log "Application du patch Python…"
-    python3 "${PATCHER}" "${DSDT_SRC}" -o "${DSDT_PATCHED}" "$@"
+    python3 "${PATCHER}" "${DSDT_SRC}" -o "${DSDT_PATCHED}" "${pass_args[@]+"${pass_args[@]}"}"
     [[ -s "${DSDT_PATCHED}" ]] || die "Le patch n'a produit aucun fichier."
     log "DSDT patchée : ${DSDT_PATCHED}"
 }
@@ -204,7 +215,8 @@ cmd_build() {
         fi
         if ((attempt == 3)); then
             err "Compilation iASL en échec après 3 tentatives. Journal : ${BUILD_DIR}/iasl.log"
-            tail -n 25 "${BUILD_DIR}/iasl.log" >&2 || true
+            grep -E 'Error +[0-9]+' "${BUILD_DIR}/iasl.log" | head -20 >&2 || true
+            tail -n 5 "${BUILD_DIR}/iasl.log" >&2 || true
             exit 1
         fi
         log "Tentative de correction automatique des symboles signalés par iASL…"

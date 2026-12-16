@@ -4,6 +4,21 @@ Toutes les évolutions notables de ce projet sont documentées ici.
 Le format s'inspire de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 et la numérotation suit [SemVer](https://semver.org/lang/fr/).
 
+## [1.0.2] - 2026-12-16
+
+### Corrigé
+- **Répertoire de travail** : résolution du chemin **réel** du script
+  (`readlink -f`) — installé via `install.sh`, `work/` atterrissait à côté du
+  lien symbolique (`/usr/local/bin/work/`) au lieu de
+  `/usr/local/share/dell-g15-acpi/work/`
+- **Échec de compilation** : le résumé affiche maintenant les lignes
+  `Error` d'iASL (précédemment seuls les `Remark` de fin étaient visibles)
+
+### Ajouté
+- **`patch`** : transmet automatiquement au patcheur les symboles manquants
+  détectés par `diagnose` (`Could not resolve symbol [...]` du journal noyau),
+  utile quand la DSDT réelle ne les expose pas comme la fixture de test
+
 ## [1.0.1] - 2026-12-16
 
 ### Corrigé
