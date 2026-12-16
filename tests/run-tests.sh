@@ -440,4 +440,71 @@ grep -q "External (IDMN, IntObj)" "${TMP}/t10.dsl" \
 compile t10 t10.dsl
 pass "test 10 : External obsolètes supprimées et recompilation iASL"
 
+
+# --- Test 11 : neutralisation de _OSC avec chemin \\_SB.IETM et leurres -----
+
+cat > "${TMP}/t11-in.dsl" <<'EOF'
+DefinitionBlock ("", "DSDT", 2, "DELL  ", "G15DSDT", 0x00000001)
+{
+    Scope (\_SB)
+    {
+        Device (PC00)
+        {
+            Name (_HID, "PNP0A08")
+            Method (_OSC, 4, NotSerialized)
+            {
+                Return (Buffer (One) { 0x01 })
+            }
+        }
+        Device (\_SB.IETM)
+        {
+            Name (_HID, "INTC1044")
+            Method (_OSC, 4, NotSerialized)
+            {
+                Return (\_SB.PC00.LPCB.ECDV.CMFC.DLPN)
+            }
+        }
+    }
+    Scope (\_SB.IETM)
+    {
+    }
+}
+EOF
+cat > "${TMP}/t11.log" <<'EOF'
+Error    6163 - x ^  (_SB_.PC00.LPCB.ECDV.CMFC.DLPN)
+EOF
+python3 "${PATCHER}" "${TMP}/t11-in.dsl" -o "${TMP}/t11.dsl" \
+    --neuter-ietm --fix-iasl-log "${TMP}/t11.log" > "${TMP}/t11.patch.log" 2>&1 \
+    || fail "patch_dsdt.py (--neuter-ietm, Device \\_SB.IETM)"
+grep -q "Return (Buffer (One) { 0x00 })" "${TMP}/t11.dsl" \
+    || fail "_OSC de IETM non neutralisé (test 11)"
+[[ "$(grep -c "Return (Buffer (One) { 0x00 })" "${TMP}/t11.dsl")" -eq 1 ]] \
+    || fail "plusieurs _OSC neutralisés (test 11)"
+grep -q "Return (Buffer (One) { 0x01 })" "${TMP}/t11.dsl" \
+    || fail "le _OSC de PC00 a été altéré (test 11)"
+python3 - "${TMP}/t11.dsl" <<'PYEOF2' || fail "mauvais _OSC neutralisé (test 11)"
+import re, sys
+t = open(sys.argv[1]).read()
+pc = re.search(r"Device\s*\(\s*PC00[^)]*\)\s*\{", t)
+o = t.rindex("{", pc.start(), pc.end())
+depth, j = 0, o
+while True:
+    if t[j] == "{":
+        depth += 1
+    elif t[j] == "}":
+        depth -= 1
+        if depth == 0:
+            break
+    j += 1
+assert "0x00" not in t[o:j], "le stub a atterri dans PC00"
+PYEOF2
+python3 - "${TMP}/t11.patch.log" <<'PYEOF' || fail "Neutralisation non confirmée dans le journal (test 11)"
+import sys
+log = open(sys.argv[1]).read()
+assert "Neutralisation de" in log, log
+assert "neutralisation impossible" not in log, log
+PYEOF
+compile t11 t11.dsl
+pass "test 11 : _OSC de \\_SB.IETM neutralisé, leurres intacts"
+
 printf '\nTous les tests sont passés.\n'

@@ -4,6 +4,22 @@ Toutes les évolutions notables de ce projet sont documentées ici.
 Le format s'inspire de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 et la numérotation suit [SemVer](https://semver.org/lang/fr/).
 
+## [1.0.8] - 2026-12-16
+
+### Corrigé
+- **Neutralisation `--neuter-ietm` échouait sur la table réelle**
+  (« Périphérique IETM introuvable ») : la recherche ne gérait pas le
+  chemin avec backslash (`Device (\_SB.IETM)`), ni les écritures
+  relatives (`Device (IETM)`), ni une déclaration multiple de IETM
+  (bloc vide + bloc complet, comme pour `Scope (_SB.PBTN)`). La méthode
+  `_OSC` est désormais cherchée dans l'union des blocs `Scope`/`Device`
+  IETM, jamais au-delà — le `_OSC` d'un autre périphérique ne peut pas
+  être neutralisé par erreur
+
+### Ajouté
+- Test 11 : `Device (\_SB.IETM)` avec backslash, `_OSC` voisin de
+  `PC00` en leurre, recompilation iASL vérifiée
+
 ## [1.0.7] - 2026-12-16
 
 ### Corrigé
