@@ -4,6 +4,25 @@ Toutes les évolutions notables de ce projet sont documentées ici.
 Le format s'inspire de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 et la numérotation suit [SemVer](https://semver.org/lang/fr/).
 
+## [1.0.1] - 2026-12-16
+
+### Corrigé
+- **`install`** : l'override est désormais placé **en tête** de l'initrd au lieu
+  d'être ajouté en fin de fichier — le noyau ne lisant les cpio qu'au début de
+  l'initrd, l'override était ignoré sur les initrds compressés (toutes les
+  distributions modernes)
+- **`install`** : reconstruction systématique depuis la sauvegarde d'origine,
+  rendant l'opération idempotente (plus de doublon d'override)
+- **`patch_dsdt.py`** : le stub est inséré **dans** le `DefinitionBlock`
+  (avant son accolade fermante) quand le scope parent n'existe pas ; il
+  était ajouté après le bloc, produisant un ASL invalide
+- **`diagnose`** : compteur « autres erreurs ACPI » toujours à zéro (regex
+  BRE au lieu de ERE)
+
+### Ajouté
+- `DELL_G15_ACPI_INITRD` : chemin d'initrd explicite (tests et cas non standards)
+- Tests 5 et 6 : stub sans `Scope (\_TZ)` (recompilation vérifiée) et ordre/idempotence de l'override
+
 ## [1.0.0] - 2026-12-16
 
 ### Ajouté

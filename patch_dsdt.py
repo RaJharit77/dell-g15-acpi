@@ -154,14 +154,20 @@ def symbols_from_iasl_log(log_text: str) -> list[str]:
 # ---------------------------------------------------------------------------
 
 def insert_into_scope(text: str, scope_path: str, block: str) -> str:
-    """Insère `block` dans Scope(scope_path) existant, sinon ajoute un nouveau scope."""
-    pat = re.compile(r"Scope\s*\(\s*" + re.escape(scope_path) + r"\s*\)")
-    m = pat.search(text)
-    if m:
-        open_idx = text.index("{", m.end())
-        close_idx = match_brace(text, open_idx)
-        return text[:close_idx] + "\n" + block + "\n" + text[close_idx:]
-    return text + f"\n\nScope ({scope_path})\n{{\n{block}\n}}\n"
+    """Insère `block` dans Scope(scope_path) existant, sinon dans le
+    DefinitionBlock (avant son accolade fermante) : ajouter du code après
+    ce bloc produirait un ASL invalide."""
+    if scope_path != "\\":
+        pat = re.compile(r"Scope\s*\(\s*" + re.escape(scope_path) + r"\s*\)")
+        m = pat.search(text)
+        if m:
+            open_idx = text.index("{", m.end())
+            close_idx = match_brace(text, open_idx)
+            return text[:close_idx] + "\n" + block + "\n" + text[close_idx:]
+    idx = text.rstrip().rfind("}")
+    if scope_path == "\\":
+        return text[:idx] + "\n" + block + "\n" + text[idx:]
+    return text[:idx] + f"\n    Scope ({scope_path})\n    {{\n{block}\n    }}\n" + text[idx:]
 
 
 def parent_scope(path: str) -> str:
