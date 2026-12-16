@@ -48,6 +48,11 @@ def warn(msg: str) -> None:
 
 def match_brace(text: str, open_idx: int) -> int:
     """Indice du '}' fermant correspondant au '{' situé à open_idx."""
+    return _match_delim(text, open_idx, "{", "}")
+
+
+def _match_delim(text: str, open_idx: int, open_ch: str, close_ch: str) -> int:
+    """Indice du délimiteur fermant correspondant, en ignorant chaînes et commentaires."""
     depth = 0
     i = open_idx
     n = len(text)
@@ -64,14 +69,14 @@ def match_brace(text: str, open_idx: int) -> int:
             i = text.find("\n", i)
             if i == -1:
                 break
-        elif c == "{":
+        elif c == open_ch:
             depth += 1
-        elif c == "}":
+        elif c == close_ch:
             depth -= 1
             if depth == 0:
                 return i
         i += 1
-    raise ValueError("accolade fermante introuvable")
+    raise ValueError(f"délimiteur fermant '{close_ch}' introuvable")
 
 
 def count_call_args(text: str, call_idx: int) -> int:
@@ -147,6 +152,59 @@ def symbols_from_iasl_log(log_text: str) -> list[str]:
     for m in re.finditer(r"(?:Undefined|unresolved) symbol[: ]+(\\[\w.]+)", log_text):
         syms.append(m.group(1))
     return list(dict.fromkeys(syms))
+
+
+TEMP_OBJECT_RE = re.compile(r"Error\s+6163\s+[^\n]*?\(\s*(\\?[\w.]+?)\s*\)")
+
+
+def temporary_objects_from_iasl_log(log_text: str) -> list[str]:
+    """Chemins des objets temporaires signalés par iASL (Error 6163).
+
+    Ces objets sont créés par `Name (...)` dans une méthode et référencés
+    depuis d'autres méthodes : ACPICA l'accepte à l'exécution, iASL non."""
+    return list(dict.fromkeys(m.group(1) for m in TEMP_OBJECT_RE.finditer(log_text)))
+
+
+def fix_temporary_objects(text: str, paths: list[str]) -> str:
+    """Corrige les Error 6163 : déplace le `Name (OBJ, ...)` hors de la méthode
+    qui le crée (dans son scope parent) et réécrit les références
+    `Méthode.OBJ` -> `OBJ` (chemins absolus et relatifs)."""
+    for path in paths:
+        segs = path.lstrip("\\").split(".")
+        segs = [s[:-1] if len(s) == 4 and s.endswith("_") else s for s in segs]
+        if len(segs) < 2:
+            warn(f"6163 : chemin inattendu, ignoré : {path}")
+            continue
+        leaf, method_leaf = segs[-1], segs[-2]
+
+        m = re.search(r"Method\s*\(\s*" + re.escape(method_leaf) + r"\b", text)
+        if not m:
+            warn(f"6163 : méthode {method_leaf} introuvable pour {path}")
+            continue
+        open_idx = text.index("{", m.end())
+        close_idx = match_brace(text, open_idx)
+        nm = re.search(
+            r"Name\s*\(\s*" + re.escape(leaf) + r"\s*,", text[open_idx:close_idx]
+        )
+        if not nm:
+            warn(f"6163 : Name {leaf} introuvable dans {method_leaf}")
+            continue
+
+        start = open_idx + nm.start()
+        close = _match_delim(text, text.index("(", start), "(", ")")
+        stmt = text[start:close + 1]
+        text = text[:start] + text[close + 1:]
+
+        ls = text.rfind("\n", 0, m.start()) + 1
+        text = text[:ls] + stmt + "\n" + text[ls:]
+
+        text, n = re.subn(
+            r"(?<!\w)" + re.escape(method_leaf) + r"\." + re.escape(leaf) + r"\b",
+            leaf,
+            text,
+        )
+        log(f"6163 : {leaf} déplacé hors de {method_leaf} ({n} référence(s) réécrite(s))")
+    return text
 
 
 # ---------------------------------------------------------------------------
@@ -318,6 +376,10 @@ def main() -> int:
             if not defined_in_dsl(text, leaf):
                 symbols.append({"path": path, "leaf": leaf, "kind": "UnknownObj", "argc": None})
                 log(f"Symbole iASL manquant : {path}")
+        temps = temporary_objects_from_iasl_log(log_text)
+        if temps:
+            log(f"Objets temporaires (Error 6163) à déplacer : {len(temps)}")
+            text = fix_temporary_objects(text, temps)
 
     if args.symbols:
         for path in [s.strip() for s in args.symbols.split(",") if s.strip()]:

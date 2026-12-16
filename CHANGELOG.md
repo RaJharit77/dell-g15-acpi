@@ -4,6 +4,21 @@ Toutes les évolutions notables de ce projet sont documentées ici.
 Le format s'inspire de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 et la numérotation suit [SemVer](https://semver.org/lang/fr/).
 
+## [1.0.3] - 2026-12-16
+
+### Corrigé
+- **Error iASL 6163** (*Object is created temporarily in another method*) :
+  le mode `--fix-iasl-log` déplace désormais automatiquement les objets
+  `Name (...)` créés dans une méthode mais référencés depuis d'autres
+  méthodes (cas concret : `DLPN`, `EBID`, `IDMN`, `IDPC` de
+  `\_SB.PC00.LPCB.ECDV.CMFC` sur un Dell G15 5511) et réécrit les
+  références — les `External` ne suffisent pas, validé expérimentalement
+- `install.sh` : numéro de version aligné (affichait encore 1.0.0)
+
+### Ajouté
+- Test 7 : fixture reproduisant les 4 Error 6163 de la machine réelle,
+  avec recompilation iASL vérifiée
+
 ## [1.0.2] - 2026-12-16
 
 ### Corrigé
