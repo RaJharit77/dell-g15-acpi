@@ -410,22 +410,36 @@ def add_stubs(text: str, symbols: list[dict]) -> tuple[str, list[str]]:
 # ---------------------------------------------------------------------------
 
 def neuter_ietm_osc(text: str) -> str:
-    pat = re.compile(
-        r"(Scope|Device)\s*\(\s*(?:_?SB\.IETM|IETM)\s*\)", re.IGNORECASE
-    )
-    m = pat.search(text)
-    if not m:
-        warn("Périphérique IETM introuvable dans la table : neutralisation impossible.")
-        return text
-    osc = re.compile(r"Method\s*\(\s*_OSC", re.IGNORECASE).search(text, m.end())
-    if not osc:
-        warn("Method _OSC introuvable dans \\_SB.IETM.")
-        return text
-    open_idx = text.index("{", osc.end())
-    close_idx = match_brace(text, open_idx)
-    log("Neutralisation de \\_SB.IETM._OSC (retour buffer neutre)")
-    body = "        // Stub : buffer neutre, _OSC exige un Buffer\n        Return (Buffer (One) { 0x00 })\n    "
-    return text[: open_idx + 1] + "\n" + body + text[close_idx:]
+    r"""Neutralise Method (_OSC) de \\_SB.IETM (retour buffer neutre).
+
+    IETM peut être déclaré Scope ou Device, avec chemin absolu (`\_SB.IETM`,
+    `_SB.IETM`) ou relatif (`IETM`), éventuellement en plusieurs blocs
+    (dont un vide) : la méthode _OSC est cherchée dans l'union de ces blocs,
+    jamais au-delà, pour ne pas neutraliser le _OSC d'un autre périphérique."""
+    spans = []
+    for m in re.finditer(
+        r"(?:Scope|Device)\s*\(\s*(?:\\?_?SB\.)?IETM\s*\)", text, re.IGNORECASE
+    ):
+        try:
+            open_idx = text.index("{", m.end())
+        except ValueError:
+            continue
+        try:
+            close_idx = match_brace(text, open_idx)
+        except ValueError:
+            continue
+        spans.append((open_idx, close_idx))
+    for open_idx, close_idx in spans:
+        osc = re.compile(r"Method\s*\(\s*_OSC", re.IGNORECASE).search(text, open_idx, close_idx)
+        if not osc:
+            continue
+        body_open = text.index("{", osc.end())
+        body_close = match_brace(text, body_open)
+        log("Neutralisation de \\_SB.IETM._OSC (retour buffer neutre)")
+        body = "        // Stub : buffer neutre, _OSC exige un Buffer\n        Return (Buffer (One) { 0x00 })\n    "
+        return text[: body_open + 1] + "\n" + body + text[body_close:]
+    warn("Method _OSC de \\_SB.IETM introuvable dans la table : neutralisation impossible.")
+    return text
 
 
 # ---------------------------------------------------------------------------
