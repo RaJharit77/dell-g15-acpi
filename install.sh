@@ -14,8 +14,10 @@
 
 set -euo pipefail
 
-readonly VERSION="1.0.0"
-readonly SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+VERSION="1.0.0"
+readonly VERSION
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+readonly SCRIPT_DIR
 
 readonly MAIN_SCRIPT="${SCRIPT_DIR}/dell-g15-acpi-fix.sh"
 readonly PATCHER="${SCRIPT_DIR}/patch_dsdt.py"
@@ -101,7 +103,7 @@ install_files() {
     local sharedir="${PREFIX}/${REL_SHARE}"
     local docdir="${sharedir}/docs"
 
-    log "Installation dans ${PREFIX}…"
+    log "Installation de ${CMD_NAME} v${VERSION} dans ${PREFIX}…"
     mkdir -p "${bindir}" "${sharedir}" "${docdir}"
 
     install -m 0755 "${MAIN_SCRIPT}" "${sharedir}/dell-g15-acpi-fix.sh"
@@ -146,6 +148,9 @@ main() {
     fi
 
     [[ ${USER_MODE} -eq 1 ]] || need_root
+    if [[ ${USER_MODE} -eq 1 && ${EUID} -eq 0 ]]; then
+        die "--user ne se combine pas avec sudo : lancez ./install.sh --user sans sudo, ou une installation système sans --user."
+    fi
     [[ ${SKIP_DEPS} -eq 1 ]] || check_deps
     install_files
 }

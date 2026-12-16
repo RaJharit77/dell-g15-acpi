@@ -112,12 +112,14 @@ comportement fonctionnel — il cesse simplement de planter à sa résolution.
 
 Si le simple stub ne suffit pas (par exemple d'autres symboles manquants dans
 le même chemin d'exécution), l'option remplace le corps entier de
-`\_SB.IETM._OSC` par `Return (Zero)` :
+`\_SB.IETM._OSC` par le retour d'un buffer neutre (la norme ACPI impose un
+type Buffer pour `_OSC`, vérifié par iASL et par l'interpréteur) :
 
 ```asl
 Method (_OSC, 4, NotSerialized)
 {
-    Return (Zero)
+    // Stub : buffer neutre, _OSC exige un Buffer
+    Return (Buffer (One) { 0x00 })
 }
 ```
 

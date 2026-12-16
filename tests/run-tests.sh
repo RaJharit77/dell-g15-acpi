@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+#
+# run-tests.sh — Tests fonctionnels de patch_dsdt.py sur une DSDT de test
+# reproduisant le bug Dell G-series (\_SB.IETM._OSC / \_TZ.ETMD absents).
+#
+# Prérequis : python3, iasl (paquet acpica-tools).
+# Usage : ./tests/run-tests.sh   (depuis la racine du dépôt)
+
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+readonly ROOT
+readonly PATCHER="${ROOT}/patch_dsdt.py"
+
+pass() { printf '\033[1;32m[PASS]\033[0m %s\n' "$*"; }
+fail() { printf '\033[1;31m[FAIL]\033[0m %s\n' "$*" >&2; exit 1; }
+
+command -v python3 >/dev/null 2>&1 || fail "python3 requis"
+command -v iasl >/dev/null 2>&1 || fail "iasl requis (paquet acpica-tools)"
+
+TMP="$(mktemp -d)"
+trap 'rm -rf "${TMP}"' EXIT
+
+# DSDT de test : symbole \_TZ.ETMD déclaré mais jamais défini, appels à arité
+# inégale (2 et 3 arguments) pour valider le padding automatique.
+cat > "${TMP}/dsdt.dsl" <<'EOF'
+DefinitionBlock ("", "DSDT", 2, "DELL  ", "G15DSDT", 0x00000001)
+{
+    External (\_TZ.ETMD, MethodObj)
+    Scope (\_SB)
+    {
+        Device (IETM)
+        {
+            Name (_HID, "INTC1044")
+            Method (_OSC, 4, NotSerialized)
+            {
+                Local0 = \_TZ.ETMD (Arg0, Arg1)
+                If (Local0 > 0x02)
+                {
+                    \_TZ.ETMD (Arg0, Arg1, Arg2)
+                }
+                Return (Local0)
+            }
+        }
+    }
+    Scope (\_TZ)
+    {
+        Method (TVRT, 0, NotSerialized)
+        {
+            Return (0x0F)
+        }
+    }
+}
+EOF
+
+compile() {
+    iasl -p "${TMP}/$1" "${TMP}/$2" > "${TMP}/$1.log" 2>&1 || {
+        cat "${TMP}/$1.log" >&2
+        fail "compilation iASL de $2"
+    }
+    [[ -f "${TMP}/$1.aml" ]] || fail "AML non produit pour $2"
+}
+
+# --- Test 1 : détection automatique + stub + padding + recompilation ---------
+
+python3 "${PATCHER}" "${TMP}/dsdt.dsl" -o "${TMP}/t1.dsl" > "${TMP}/t1.log" 2>&1 \
+    || fail "patch_dsdt.py (mode auto)"
+grep -q "Method (ETMD, 3, NotSerialized)" "${TMP}/t1.dsl" \
+    || fail "stub Method(ETMD, 3) absent du résultat (test 1)"
+grep -q '\\_TZ\.ETMD (Arg0, Arg1, Zero)' "${TMP}/t1.dsl" \
+    || fail "padding de l'appel à 2 arguments absent (test 1)"
+grep -q "Scope (\\\\_TZ)" "${TMP}/t1.dsl" \
+    || fail "Scope (\\_TZ) absent (test 1)"
+compile t1 t1.dsl
+pass "test 1 : stub auto + padding + recompilation iASL"
+
+# --- Test 2 : option --neuter-ietm --------------------------------------------
+
+python3 "${PATCHER}" "${TMP}/dsdt.dsl" -o "${TMP}/t2.dsl" --neuter-ietm \
+    --symbols '\_TZ.ETMD' > "${TMP}/t2.log" 2>&1 || fail "patch_dsdt.py (--neuter-ietm)"
+python3 - "${TMP}/t2.dsl" <<'PYEOF' || fail "corps de _OSC non neutralisé (test 2)"
+import sys
+t = open(sys.argv[1]).read()
+i = t.index("_OSC")
+o = t.index("{", i)
+depth, j = 0, o
+while True:
+    if t[j] == "{":
+        depth += 1
+    elif t[j] == "}":
+        depth -= 1
+        if depth == 0:
+            break
+    j += 1
+body = t[o:j]
+assert "Return (Buffer (One)" in body, body
+assert "ETMD (Arg0" not in body, body
+PYEOF
+compile t2 t2.dsl
+pass "test 2 : --neuter-ietm neutralise _OSC et recompile"
+
+# --- Test 3 : mode --fix-iasl-log ----------------------------------------------
+
+cat > "${TMP}/iasl.log" <<'EOF'
+dsdt.dsl 10:                 Local0 = \_TZ.ETMD (Arg0, Arg1)
+Error    6126 -                     syntax error, unexpected PARSEOP_NAMESEG ^
+
+Undefined symbol: \_TZ.ETMD
+EOF
+python3 "${PATCHER}" "${TMP}/dsdt.dsl" -o "${TMP}/t3.dsl" \
+    --fix-iasl-log "${TMP}/iasl.log" > "${TMP}/t3.log" 2>&1 \
+    || fail "patch_dsdt.py (--fix-iasl-log)"
+grep -q "Method (ETMD" "${TMP}/t3.dsl" \
+    || fail "stub non créé depuis le journal iASL (test 3)"
+compile t3 t3.dsl
+pass "test 3 : stub créé depuis un journal iASL"
+
+# --- Test 4 : idempotence (repatcher un fichier déjà patché ne double rien) ----
+
+python3 "${PATCHER}" "${TMP}/t1.dsl" -o "${TMP}/t4.dsl" > "${TMP}/t4.log" 2>&1 \
+    || fail "patch_dsdt.py (2e passage)"
+[[ "$(grep -c "Method (ETMD" "${TMP}/t4.dsl")" -eq 1 ]] \
+    || fail "stub dupliqué au second passage (test 4)"
+compile t4 t4.dsl
+pass "test 4 : idempotence du patch"
+
+printf '\nTous les tests sont passés.\n'

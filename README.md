@@ -1,5 +1,9 @@
 # dell-g15-acpi
 
+[![Release](https://img.shields.io/github/v/release/RaJharit77/dell-g15-acpi?label=version&logo=github)](https://github.com/RaJharit77/dell-g15-acpi/releases/latest)
+[![CI](https://github.com/RaJharit77/dell-g15-acpi/actions/workflows/ci.yml/badge.svg)](https://github.com/RaJharit77/dell-g15-acpi/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/licence-MIT-blue.svg)](LICENSE)
+
 Outil de correction des erreurs ACPI qui polluent les journaux noyau des
 **Dell G-series** : **G3, G5, G7, G15 et G16** (3579/3779, 5587/5590,
 5511/5520/5525, 7630, et modèles proches) :
@@ -23,6 +27,20 @@ remplace au démarrage via le mécanisme noyau **d'override ACPI par initrd**
 > votre modèle, c'est la solution propre et elle rend cet outil inutile.
 > https://www.dell.com/support/ (entrez votre Service Tag)
 
+## Fonctionnalités
+
+- **Diagnostic** : scan de `dmesg`/`journalctl`, détection du modèle DMI,
+  comptage des erreurs ciblées, rapport dans `work/diagnostic.txt`.
+- **Patch générique** : détection automatique de tout symbole AML référencé
+  mais absent de la table (pas seulement `\_TZ.ETMD`), nombre d'arguments du
+  stub déduit des appels réels, padding des appels à arité inégale.
+- **Chaîne complète automatisée** : extraction → patch → compilation iASL
+  (avec corrections automatiques) → override via initrd.
+- **Réversible** : sauvegarde de l'initrd avant modification, restauration en
+  une commande.
+- **Testé** : suite de tests fonctionnels exécutée en CI (recompilation iASL
+  d'une DSDT reproduisant le bug).
+
 ## Contenu du dépôt
 
 | Fichier | Rôle |
@@ -30,7 +48,10 @@ remplace au démarrage via le mécanisme noyau **d'override ACPI par initrd**
 | `install.sh` | Installation système (`dell-g15-acpi-fix` dans le PATH) ou utilisateur, avec désinstallation |
 | `dell-g15-acpi-fix.sh` | Outil principal : diagnostic, extraction, patch, compilation, installation, désinstallation |
 | `patch_dsdt.py` | Patcheur ASL : détecte tout symbole manquant et injecte des stubs |
+| `tests/run-tests.sh` | Tests fonctionnels du patcheur (recompilation iASL) |
 | `docs/ANALYSE-ACPI.md` | Analyse technique des erreurs et de la correction |
+| `CHANGELOG.md` | Historique des versions |
+| `CONTRIBUTING.md` | Guide de contribution |
 | `work/` | Répertoire de travail généré (ignoré par git) |
 
 ## Prérequis
@@ -169,7 +190,7 @@ Le fichier d'origine est conservé : `<initrd>.bak-acpi-fix`, restaurable avec
 | Option | Effet |
 |---|---|
 | `--symbols '\_TZ.ETMD,...'` | Force la création de stubs pour les symboles listés |
-| `--neuter-ietm` | Neutralise complètement `\_SB.IETM._OSC` (`Return (Zero)`) |
+| `--neuter-ietm` | Neutralise complètement `\_SB.IETM._OSC` (retour d'un buffer neutre) |
 | `--fix-iasl-log iasl.log` | Crée des stubs pour les symboles signalés par un journal iASL |
 
 ## Dépannage
@@ -208,6 +229,21 @@ dmesg | grep -i 'ACPI table override'
 sudo dell-g15-acpi-fix diagnose   # plus de nouvelles erreurs IETM/ETMD
 ```
 
+## Développement
+
+```bash
+# Lint et vérifications locales (identiques à la CI)
+shellcheck -S warning dell-g15-acpi-fix.sh install.sh tests/run-tests.sh
+bash -n dell-g15-acpi-fix.sh install.sh tests/run-tests.sh
+python3 -m py_compile patch_dsdt.py
+
+# Tests fonctionnels (nécessitent iasl : sudo apt install acpica-tools)
+./tests/run-tests.sh
+```
+
+Les contributions sont les bienvenues — voir
+[CONTRIBUTING.md](CONTRIBUTING.md) et le [CHANGELOG.md](CHANGELOG.md).
+
 ## Limites et avertissements
 
 - Le patch **ne répare pas le firmware** : il masque proprement des références
@@ -226,3 +262,7 @@ sudo dell-g15-acpi-fix diagnose   # plus de nouvelles erreurs IETM/ETMD
 - Détection des erreurs : `ACPI Error: Aborting method \_SB.IETM._OSC`,
   `Could not resolve symbol [\_TZ.ETMD]` (rapports présents sur les Dell
   G3/G5/G7 et G15 5511/5520 sous noyaux ≥ 5.x)
+
+## Licence
+
+Ce projet est distribué sous [licence MIT](LICENSE).

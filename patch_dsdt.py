@@ -168,14 +168,8 @@ def parent_scope(path: str) -> str:
     return path.rsplit(".", 1)[0] if "." in path else "\\"
 
 
-def stub_for(sym: dict) -> str:
+def stub_block(leaf: str, is_method: bool, argc: int) -> str:
     """Bloc ASL définissant un stub pour le symbole donné."""
-    leaf = sym["leaf"]
-    argc_raw = sym.get("argc")
-    call_args = max_call_args_in_text_calls(sym["_text"], leaf)
-    argc = max(int(argc_raw) if argc_raw else 0, call_args)
-
-    is_method = sym["kind"] == "MethodObj" or call_args > 0 or argc_raw
     if is_method:
         params = f", {argc}, NotSerialized" if argc else ", 0, NotSerialized"
         return (
@@ -186,12 +180,58 @@ def stub_for(sym: dict) -> str:
     return f"    Name ({leaf}, Zero)  // Stub : évite AE_NOT_FOUND"
 
 
-def max_call_args_in_text_calls(text: str, leaf: str) -> int:
-    best = 0
+def call_arity_range(text: str, leaf: str) -> tuple[int | None, int]:
+    """Arité (min, max) des appels de `leaf` ; (None, 0) si aucun appel."""
     pat = re.compile(r"(?<!\w)" + re.escape(leaf) + r"\s*\(")
+    lo: int | None = None
+    hi = 0
     for m in pat.finditer(text):
-        best = max(best, count_call_args(text, m.end() - 1))
-    return best
+        n = count_call_args(text, m.end() - 1)
+        lo = n if lo is None else min(lo, n)
+        hi = max(hi, n)
+    return lo, hi
+
+
+def pad_call_sites(text: str, leaf: str, target: int) -> str:
+    """Complète chaque appel de `leaf` avec des Zero jusqu'à `target` arguments.
+
+    iASL rejette un appel avec moins d'arguments que la méthode déclarée
+    (Error 6005) : le padding garantit la recompilation quand les appels du
+    BIOS utilisent des arités inégales."""
+    if target <= 0:
+        return text
+    pat = re.compile(r"(?<!\w)" + re.escape(leaf) + r"\s*\(")
+    out: list[str] = []
+    last = 0
+    for m in pat.finditer(text):
+        i = m.end()  # juste après '('
+        depth = 1
+        commas = 0
+        while i < len(text) and depth:
+            c = text[i]
+            if c == '"':
+                i += 1
+                while i < len(text) and text[i] != '"':
+                    i += 2 if text[i] == "\\" else 1
+            elif c == "(":
+                depth += 1
+            elif c == ")":
+                depth -= 1
+                if depth == 0:
+                    break
+            elif c == "," and depth == 1:
+                commas += 1
+            i += 1
+        inner = text[m.end():i].strip()
+        cur = 0 if (inner == "" and commas == 0) else commas + 1
+        missing = target - cur
+        out.append(text[last:i])
+        if missing > 0:
+            out.append(", Zero" * missing)
+        out.append(text[i])  # ')'
+        last = i + 1
+    out.append(text[last:])
+    return "".join(out)
 
 
 def add_stubs(text: str, symbols: list[dict]) -> tuple[str, list[str]]:
@@ -201,14 +241,20 @@ def add_stubs(text: str, symbols: list[dict]) -> tuple[str, list[str]]:
         if defined_in_dsl(text, leaf):
             log(f"{sym['path']} : déjà défini, stub ignoré")
             continue
-        sym["_text"] = text
-        block = stub_for(sym)
+        lo, hi = call_arity_range(text, leaf)
+        ext_argc = int(sym["argc"]) if sym.get("argc") else 0
+        argc = max(ext_argc, hi)
+        is_method = sym["kind"] == "MethodObj" or hi > 0 or ext_argc > 0
+        if is_method and lo is not None and lo < argc:
+            log(f"Appels de {leaf} à arité inégale (min {lo}, max {argc}) : padding à {argc}")
+            text = pad_call_sites(text, leaf, argc)
+        block = stub_block(leaf, is_method, argc)
         parent = parent_scope(sym["path"])
         if parent == "\\" or not re.search(r"Scope\s*\(\s*" + re.escape(parent), text):
             parent = "\\_TZ" if leaf == "ETMD" else "\\"
         text = insert_into_scope(text, parent, block)
         added.append(sym["path"])
-        log(f"Stub injecté : {sym['path']} dans {parent}")
+        log(f"Stub injecté : {sym['path']} dans {parent} ({'method ' + str(argc) + ' args' if is_method else 'name'})")
     if added:
         text = text.rstrip() + "\n\n" + BANNER + "\n"
     return text, added
@@ -232,8 +278,9 @@ def neuter_ietm_osc(text: str) -> str:
         return text
     open_idx = text.index("{", osc.end())
     close_idx = match_brace(text, open_idx)
-    log("Neutralisation de \\_SB.IETM._OSC (retour neutre Zero)")
-    return text[: open_idx + 1] + "\n        Return (Zero)\n    " + text[close_idx:]
+    log("Neutralisation de \\_SB.IETM._OSC (retour buffer neutre)")
+    body = "        // Stub : buffer neutre, _OSC exige un Buffer\n        Return (Buffer (One) { 0x00 })\n    "
+    return text[: open_idx + 1] + "\n" + body + text[close_idx:]
 
 
 # ---------------------------------------------------------------------------
