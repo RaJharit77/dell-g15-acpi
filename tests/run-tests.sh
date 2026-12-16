@@ -17,9 +17,15 @@ fail() { printf '\033[1;31m[FAIL]\033[0m %s\n' "$*" >&2; exit 1; }
 
 command -v python3 >/dev/null 2>&1 || fail "python3 requis"
 command -v iasl >/dev/null 2>&1 || fail "iasl requis (paquet acpica-tools)"
+command -v cpio >/dev/null 2>&1 || fail "cpio requis"
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "${TMP}"' EXIT
+
+# Archive cpio d'override factice (pour le test de apply_override)
+mkdir -p "${TMP}/cpio/kernel/firmware/acpi"
+printf "DSDT-FAKE-CONTENT" > "${TMP}/cpio/kernel/firmware/acpi/dsdt.aml"
+(cd "${TMP}/cpio" && find kernel | cpio -H newc --create) > "${TMP}/override.img"
 
 # DSDT de test : symbole \_TZ.ETMD déclaré mais jamais défini, appels à arité
 # inégale (2 et 3 arguments) pour valider le padding automatique.
@@ -123,5 +129,43 @@ python3 "${PATCHER}" "${TMP}/t1.dsl" -o "${TMP}/t4.dsl" > "${TMP}/t4.log" 2>&1 \
     || fail "stub dupliqué au second passage (test 4)"
 compile t4 t4.dsl
 pass "test 4 : idempotence du patch"
+
+# --- Test 5 : table SANS Scope (\_TZ) — le stub doit rester dans le block ------
+
+sed '/^    Scope (\\_TZ)$/,/^    }$/d' "${TMP}/dsdt.dsl" > "${TMP}/t5-in.dsl"
+grep -q "Scope (\\\\_TZ)" "${TMP}/t5-in.dsl" \
+    && fail "le fixture du test 5 contient encore Scope (\\_TZ)"
+python3 "${PATCHER}" "${TMP}/t5-in.dsl" -o "${TMP}/t5.dsl" > "${TMP}/t5.log" 2>&1 \
+    || fail "patch_dsdt.py (sans Scope \\_TZ)"
+python3 - "${TMP}/t5.dsl" <<'PYEOF' || fail "stub placé hors DefinitionBlock (test 5)"
+import sys
+t = open(sys.argv[1]).read()
+last_brace = t.rstrip().rfind("}")
+assert "Scope (\\_TZ)" in t[:last_brace], "Scope (\\_TZ) hors DefinitionBlock"
+PYEOF
+compile t5 t5.dsl
+pass "test 5 : stub inséré dans le DefinitionBlock quand Scope (\\_TZ) est absent"
+
+# --- Test 6 : apply_override — override EN TÊTE d'initrd et idempotence --------
+
+bash -c '
+    set -euo pipefail
+    source "'"${ROOT}"'/dell-g15-acpi-fix.sh"
+    base="'"${TMP}"'/initrd-base"
+    printf "INITRD-PRISTINE-CONTENT" > "'"${TMP}"'/initrd"
+    cp "'"${TMP}"'/initrd" "'"${TMP}"'/initrd.bak-acpi-fix"
+    cp "'"${TMP}"'/initrd" "${base}"
+    apply_override "'"${TMP}"'/override.img" "'"${TMP}"'/initrd" "'"${TMP}"'/initrd.bak-acpi-fix"
+    apply_override "'"${TMP}"'/override.img" "'"${TMP}"'/initrd" "'"${TMP}"'/initrd.bak-acpi-fix"
+' || fail "apply_override en échec (test 6)"
+cmp -s <(head -c "$(wc -c < "${TMP}/override.img")" "${TMP}/initrd") "${TMP}/override.img" \
+    || fail "l'override n'est pas en tête de l'initrd (test 6)"
+grep -qa "INITRD-PRISTINE-CONTENT" "${TMP}/initrd" \
+    || fail "contenu d'origine perdu (test 6)"
+expected=$(( $(wc -c < "${TMP}/override.img") + $(wc -c < "${TMP}/initrd-base") ))
+actual=$(wc -c < "${TMP}/initrd")
+[[ "${actual}" -eq "${expected}" ]] \
+    || fail "initrd non idempotent (doublon après 2e install) (test 6)"
+pass "test 6 : override en tête d'initrd, contenu d'origine intact, idempotent"
 
 printf '\nTous les tests sont passés.\n'

@@ -20,7 +20,7 @@
 # shellcheck disable=SC1112
 set -euo pipefail
 
-VERSION="1.0.0"
+VERSION="1.0.1"
 readonly VERSION
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 readonly SCRIPT_DIR
@@ -140,7 +140,7 @@ cmd_diagnose() {
     local ietm etmd other
     ietm=$(grep -c 'Aborting method \\_SB\.IETM\._OSC' "${DIAG_FILE}" || true)
     etmd=$(grep -c 'Could not resolve symbol \[\\_TZ\.ETMD\]' "${DIAG_FILE}" || true)
-    other=$(grep -c 'ACPI (BIOS )?Error' "${DIAG_FILE}" || true)
+    other=$(grep -cE 'ACPI (BIOS )?Error' "${DIAG_FILE}" || true)
 
     printf '\nRésumé du diagnostic (Dell G-series)%s :\n' "${model:+ — ${model}}"
     printf '  \\_SB.IETM._OSC abandonné (AE_NOT_FOUND) : %s occurrence(s)\n' "${ietm}"
@@ -229,6 +229,10 @@ cmd_build() {
 # --- Installation / désinstallation -------------------------------------------
 
 find_initrd() {
+    if [[ -n "${DELL_G15_ACPI_INITRD:-}" && -f "${DELL_G15_ACPI_INITRD}" ]]; then
+        printf '%s' "${DELL_G15_ACPI_INITRD}"
+        return 0
+    fi
     local krel
     krel="$(uname -r)"
     local candidate
@@ -258,6 +262,23 @@ check_kernel_support() {
     [[ "${ok}" == "yes" ]] && log "Noyau compatible (CONFIG_ACPI_TABLE_UPGRADE=y)."
 }
 
+# Applique l'override à l'initrd : le cpio est placé EN TÊTE de l'initrd.
+# Le noyau (acpi_table_upgrade) ne lit les cpio qu'au début de l'initrd et
+# s'arrête au premier segment non-cpio (l'image compressée) : un override
+# ajouté en fin de fichier serait ignoré. La reconstruction se fait depuis
+# la sauvegarde d'origine, ce qui rend l'opération idempotente.
+apply_override() {
+    local override="$1" initrd="$2" backup="$3" tmp
+    if [[ ! -f "${backup}" ]]; then
+        cp -a "${initrd}" "${backup}"
+    fi
+    tmp="${initrd}.new-acpi-fix"
+    cat "${override}" "${backup}" > "${tmp}"
+    chmod --reference="${backup}" "${tmp}"
+    chown --reference="${backup}" "${tmp}"
+    mv "${tmp}" "${initrd}"
+}
+
 cmd_install() {
     need_root
     check_deps
@@ -267,18 +288,12 @@ cmd_install() {
     local initrd
     initrd="$(find_initrd)" || die "initrd introuvable sous /boot pour le noyau $(uname -r)."
     local backup="${initrd}.bak-acpi-fix"
-    if [[ ! -f "${backup}" ]]; then
-        log "Sauvegarde de l'initrd : ${backup}"
-        cp -a "${initrd}" "${backup}"
-    else
+    if [[ -f "${backup}" ]]; then
         log "Sauvegarde existante conservée : ${backup}"
     fi
 
-    if grep -qa 'kernel/firmware/acpi/' "${initrd}" 2>/dev/null; then
-        warn "Un override ACPI semble déjà présent dans ${initrd} ; il sera suivi du nouveau."
-    fi
-    log "Ajout de l'override à ${initrd}…"
-    cat "${OVERRIDE_IMG}" >> "${initrd}"
+    log "Installation de l'override en tête de ${initrd} (idempotent)…"
+    apply_override "${OVERRIDE_IMG}" "${initrd}" "${backup}"
     log "Installation terminée. Redémarrez, puis vérifiez avec « diagnose »."
     warn "Toute régénération de l'initrd (update-initramfs, dracut, mkinitcpio)"
     warn "retirera l'override : relancez « install » ensuite."
@@ -323,6 +338,7 @@ Exemples :
 Variables d'environnement :
   DELL_G15_ACPI_WORKDIR   Répertoire de travail (défaut : ./work)
   DELL_G15_ACPI_PATCHER   Chemin alternatif vers patch_dsdt.py
+  DELL_G15_ACPI_INITRD    Chemin d'initrd explicite (défaut : autodétection)
 
 Installation système (commande « dell-g15-acpi-fix ») :
   sudo ./install.sh       puis : sudo dell-g15-acpi-fix all
@@ -357,4 +373,7 @@ main() {
     esac
 }
 
-main "$@"
+# Exécution directe uniquement : le script peut être sourcé pour les tests
+if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+    main "$@"
+fi

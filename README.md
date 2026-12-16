@@ -134,7 +134,7 @@ La commande `all` exécute `deps → diagnose → extract → patch → build �
 | `extract` | `acpidump -b` puis `iasl -d` : produit `work/tables/dsdt.dsl` (root requis) |
 | `patch` | Applique `patch_dsdt.py` à la DSDT décompilée → `work/patched/dsdt.dsl` |
 | `build` | Compile avec iASL (avec corrections automatiques en cas d'échec) et construit `work/build/acpi_override.img` |
-| `install` | Sauvegarde l'initrd courant puis y ajoute l'override (root requis) |
+| `install` | Sauvegarde l'initrd courant puis place l'override **en tête** de l'initrd (root requis) |
 | `uninstall` | Restaure l'initrd depuis la sauvegarde `.bak-acpi-fix` (root requis) |
 | `all` | Chaîne complète |
 | `help` | Aide |
@@ -178,8 +178,10 @@ dell-g15-acpi-fix patch --symbols '\_TZ.ETMD' --neuter-ietm
    de décompilation classiques sont filtrés ; si des symboles résiduels sont
    signalés, ils sont corrigés automatiquement (jusqu'à 3 tentatives).
 4. **Override** — l'AML est placé dans une archive cpio
-   `kernel/firmware/acpi/dsdt.aml`, ajoutée à l'initrd. Au démarrage, le noyau
-   charge la table de l'initrd **à la place** de celle du BIOS
+   `kernel/firmware/acpi/dsdt.aml`, ajoutée **en tête** de l'initrd
+   (obligatoire : le noyau ne lit les cpio qu'au début de l'initrd, avant
+   l'image compressée). Au démarrage, le noyau charge la table de l'initrd
+   **à la place** de celle du BIOS
    ([doc noyau : initrd_table_override](https://docs.kernel.org/admin-guide/acpi/initrd_table_override.html)).
 
 Le fichier d'origine est conservé : `<initrd>.bak-acpi-fix`, restaurable avec
