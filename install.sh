@@ -14,7 +14,7 @@
 
 set -euo pipefail
 
-readonly VERSION="1.1.0"
+readonly VERSION="1.0.0"
 readonly SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 readonly MAIN_SCRIPT="${SCRIPT_DIR}/dell-g15-acpi-fix.sh"

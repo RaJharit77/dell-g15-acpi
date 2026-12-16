@@ -17,7 +17,7 @@
 
 set -euo pipefail
 
-readonly VERSION="1.1.0"
+readonly VERSION="1.0.0"
 readonly SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 readonly WORKDIR="${DELL_G15_ACPI_WORKDIR:-${SCRIPT_DIR}/work}"
 
@@ -292,7 +292,7 @@ cmd_uninstall() {
 
 usage() {
     cat <<'EOF'
-dell-g15-acpi-fix.sh v1.1.0 — Correction des erreurs ACPI des Dell G-series
+dell-g15-acpi-fix.sh v1.0.0 — Correction des erreurs ACPI des Dell G-series
 Modèles : G3, G5, G7, G15, G16 (et modèles proches)
 Cible : \_SB.IETM._OSC (AE_NOT_FOUND), \_TZ.ETMD (AE_NOT_FOUND)
         et tout symbole AML référencé mais absent de la table
