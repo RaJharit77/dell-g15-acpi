@@ -165,10 +165,58 @@ def temporary_objects_from_iasl_log(log_text: str) -> list[str]:
     return list(dict.fromkeys(m.group(1) for m in TEMP_OBJECT_RE.finditer(log_text)))
 
 
+CREATOR_KEYWORDS = ("Name", "OperationRegion", "Mutex", "Event", "BankField")
+
+
+def find_creator(text: str, leaf: str):
+    """Première définition créant `leaf` (Name, OperationRegion, ...)."""
+    for kw in CREATOR_KEYWORDS:
+        m = re.search(r"\b" + kw + r"\s*\(\s*" + re.escape(leaf) + r"\s*,", text)
+        if m:
+            return kw, m
+    return None, None
+
+
+def enclosing_method(text: str, pos: int):
+    """Méthode dont le corps contient `pos`, sinon None (les méthodes ne
+    s'imbriquant pas, la plus proche avant `pos` suffit)."""
+    for m in reversed(list(re.finditer(r"\bMethod\s*\(", text[:pos]))):
+        open_idx = text.find("{", m.end(), pos + 1)
+        if open_idx == -1:
+            continue
+        try:
+            close_idx = match_brace(text, open_idx)
+        except ValueError:
+            continue
+        if close_idx > pos:
+            return m
+        return None
+    return None
+
+
+def rewrite_object_references(text: str, old_segs: list[str], new_segs: list[str]):
+    """Réécrit toute référence à l'ancien chemin de l'objet vers le nouveau
+    chemin absolu (suffixes relatifs compris, du plus long au plus court)."""
+    new_path = "\\" + ".".join(new_segs)
+    total = 0
+    for k in range(len(old_segs), 1, -1):
+        tail = old_segs[-k:]
+        first = tail[0]
+        first_pat = "(?:" + re.escape(first) + ")_?" if first == "_SB" else re.escape(first)
+        pat = re.compile(
+            r"(?<![\w.])\\?" + first_pat
+            + "".join(r"\." + re.escape(s) for s in tail[1:])
+            + r"\b"
+        )
+        text, n = pat.subn(new_path, text)
+        total += n
+    return text, total
+
+
 def fix_temporary_objects(text: str, paths: list[str]) -> str:
-    """Corrige les Error 6163 : déplace le `Name (OBJ, ...)` hors de la méthode
-    qui le crée (dans son scope parent) et réécrit les références
-    `Méthode.OBJ` -> `OBJ` (chemins absolus et relatifs)."""
+    """Corrige les Error 6163 : déplace la définition créant l'objet hors de
+    la méthode qui la contient et réécrit les références vers le chemin
+    absolu résultant (les `External` ne suppriment pas l'erreur)."""
     for path in paths:
         segs = path.lstrip("\\").split(".")
         segs = [s[:-1] if len(s) == 4 and s.endswith("_") else s for s in segs]
@@ -177,33 +225,41 @@ def fix_temporary_objects(text: str, paths: list[str]) -> str:
             continue
         leaf, method_leaf = segs[-1], segs[-2]
 
-        m = re.search(r"Method\s*\(\s*" + re.escape(method_leaf) + r"\b", text)
+        kw, m = find_creator(text, leaf)
         if not m:
-            warn(f"6163 : méthode {method_leaf} introuvable pour {path}")
-            continue
-        open_idx = text.index("{", m.end())
-        close_idx = match_brace(text, open_idx)
-        nm = re.search(
-            r"Name\s*\(\s*" + re.escape(leaf) + r"\s*,", text[open_idx:close_idx]
-        )
-        if not nm:
-            warn(f"6163 : Name {leaf} introuvable dans {method_leaf}")
+            warn(
+                f"6163 : définition de {leaf} introuvable — envoyez "
+                f"grep -n '{leaf}' work/tables/dsdt.dsl pour l'analyser"
+            )
             continue
 
-        start = open_idx + nm.start()
-        close = _match_delim(text, text.index("(", start), "(", ")")
+        start = text.rfind("\n", 0, m.start()) + 1
+        close = _match_delim(text, text.index("(", m.start()), "(", ")")
         stmt = text[start:close + 1]
-        text = text[:start] + text[close + 1:]
 
-        ls = text.rfind("\n", 0, m.start()) + 1
-        text = text[:ls] + stmt + "\n" + text[ls:]
+        em = enclosing_method(text, start)
+        em_name = None
+        if em is not None:
+            nm = re.match(r"Method\s*\(\s*(\w+)", text[em.start():])
+            em_name = nm.group(1) if nm else None
 
-        text, n = re.subn(
-            r"(?<!\w)" + re.escape(method_leaf) + r"\." + re.escape(leaf) + r"\b",
-            leaf,
-            text,
+        if em is None:
+            new_segs = segs
+        elif em_name == method_leaf:
+            new_segs = segs[:-2] + [leaf]
+        else:
+            new_segs = segs
+
+        if em is not None:
+            text = text[:start] + text[close + 1:]
+            ls = text.rfind("\n", 0, em.start()) + 1
+            text = text[:ls] + stmt + "\n" + text[ls:]
+
+        text, n = rewrite_object_references(text, segs, new_segs)
+        log(
+            f"6163 : {leaf} ({kw}) déplacé, {n} référence(s) réécrite(s) "
+            f"vers \\{'.'.join(new_segs)}"
         )
-        log(f"6163 : {leaf} déplacé hors de {method_leaf} ({n} référence(s) réécrite(s))")
     return text
 
 
