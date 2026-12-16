@@ -168,4 +168,66 @@ actual=$(wc -c < "${TMP}/initrd")
     || fail "initrd non idempotent (doublon après 2e install) (test 6)"
 pass "test 6 : override en tête d'initrd, contenu d'origine intact, idempotent"
 
+# --- Test 7 : Error 6163 — objets temporaires déplacés hors de leur méthode ----
+
+cat > "${TMP}/t7-in.dsl" <<'EOF'
+DefinitionBlock ("", "DSDT", 2, "DELL  ", "G15DSDT", 0x00000001)
+{
+    Scope (\_SB)
+    {
+        Device (ECDV)
+        {
+            Name (_HID, "PNP0C09")
+            Method (CMFC, 2, NotSerialized)
+            {
+                Name (DLPN, 0x00)
+                Name (EBID, 0x00)
+                Name (IDMN, 0x00)
+                Name (IDPC, 0x00)
+                Store (0x01, DLPN)
+            }
+            Method (GTK, 0, NotSerialized)
+            {
+                Return (\_SB.ECDV.CMFC.DLPN)
+            }
+            Method (GT2, 0, NotSerialized)
+            {
+                Return (CMFC.DLPN + \_SB.ECDV.CMFC.EBID)
+            }
+        }
+    }
+}
+EOF
+cat > "${TMP}/t7.log" <<'EOF'
+Error    6163 -                Object is created temporarily in another method and cannot be accessed ^  (_SB_.ECDV.CMFC.DLPN)
+Error    6163 -                Object is created temporarily in another method and cannot be accessed ^  (_SB_.ECDV.CMFC.EBID)
+Error    6163 -                Object is created temporarily in another method and cannot be accessed ^  (_SB_.ECDV.CMFC.IDMN)
+Error    6163 -                Object is created temporarily in another method and cannot be accessed ^  (_SB_.ECDV.CMFC.IDPC)
+EOF
+python3 "${PATCHER}" "${TMP}/t7-in.dsl" -o "${TMP}/t7.dsl" \
+    --fix-iasl-log "${TMP}/t7.log" > "${TMP}/t7.patch.log" 2>&1 \
+    || fail "patch_dsdt.py (--fix-iasl-log, Error 6163)"
+! grep -q "CMFC\.DLPN\|CMFC\.EBID\|CMFC\.IDMN\|CMFC\.IDPC" "${TMP}/t7.dsl" \
+    || fail "références 6163 non réécrites (test 7)"
+python3 - "${TMP}/t7.dsl" <<'PYEOF' || fail "Name non déplacés hors de CMFC (test 7)"
+import re, sys
+t = open(sys.argv[1]).read()
+m = re.search(r"Method\s*\(\s*CMFC[^)]*\)\s*\{", t)
+o = t.index("{", m.end())
+depth, j = 0, o
+while True:
+    if t[j] == "{":
+        depth += 1
+    elif t[j] == "}":
+        depth -= 1
+        if depth == 0:
+            break
+    j += 1
+body = t[o:j]
+for n in ("DLPN", "EBID", "IDMN", "IDPC"):
+    assert f"Name ({n}" not in body, f"{n} encore dans CMFC"
+PYEOF
+compile t7 t7.dsl
+pass "test 7 : objets temporaires 6163 déplacés et recompilation iASL"
+
 printf '\nTous les tests sont passés.\n'
