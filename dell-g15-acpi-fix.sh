@@ -20,7 +20,7 @@
 # shellcheck disable=SC1112
 set -euo pipefail
 
-VERSION="1.0.6"
+VERSION="1.0.7"
 readonly VERSION
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 readonly SCRIPT_DIR
@@ -192,6 +192,12 @@ cmd_patch() {
             pass_args+=(--symbols "${diag_syms}")
         fi
     fi
+    if [[ -f "${DIAG_FILE}" ]] && ! printf '%s\n' "${pass_args[@]+"${pass_args[@]}"}" | grep -q -- '--neuter-ietm'; then
+        if grep -q 'Aborting method .*IETM\._OSC' "${DIAG_FILE}" 2>/dev/null; then
+            log "Erreur \\_SB.IETM._OSC détectée : neutralisation automatique (--neuter-ietm)"
+            pass_args+=(--neuter-ietm)
+        fi
+    fi
 
     log "Application du patch Python…"
     python3 "${PATCHER}" "${DSDT_SRC}" -o "${DSDT_PATCHED}" "${pass_args[@]+"${pass_args[@]}"}"
@@ -345,7 +351,7 @@ Commandes :
 Exemples :
   sudo ./dell-g15-acpi-fix.sh diagnose
   sudo ./dell-g15-acpi-fix.sh all
-  ./dell-g15-acpi-fix.sh patch --neuter-ietm     # solution radicale (voir README)
+  ./dell-g15-acpi-fix.sh patch --neuter-ietm     # automatique via « all » si le diagnostic détecte l'erreur
 
 Variables d'environnement :
   DELL_G15_ACPI_WORKDIR   Répertoire de travail (défaut : ./work)
