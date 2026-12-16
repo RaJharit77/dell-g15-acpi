@@ -213,7 +213,7 @@ python3 - "${TMP}/t7.dsl" <<'PYEOF' || fail "Name non déplacés hors de CMFC (t
 import re, sys
 t = open(sys.argv[1]).read()
 m = re.search(r"Method\s*\(\s*CMFC[^)]*\)\s*\{", t)
-o = t.index("{", m.end())
+o = t.rindex("{", m.start(), m.end())
 depth, j = 0, o
 while True:
     if t[j] == "{":
@@ -229,5 +229,101 @@ for n in ("DLPN", "EBID", "IDMN", "IDPC"):
 PYEOF
 compile t7 t7.dsl
 pass "test 7 : objets temporaires 6163 déplacés et recompilation iASL"
+
+
+# --- Test 8 : Error 6163 réelle — créateur dans une méthode interne d'un ----
+# scope CMFC (structure Dell G15 5511 réelle : \_SB.PC00.LPCB.ECDV.CMFC),
+# avec une méthode homonyme CMFC ailleurs pour piéger la recherche naive.
+
+cat > "${TMP}/t8-in.dsl" <<'EOF'
+DefinitionBlock ("", "DSDT", 2, "DELL  ", "G15DSDT", 0x00000001)
+{
+    Scope (\_SB)
+    {
+        Device (PC00)
+        {
+            Name (_HID, "PNP0A08")
+            Device (LPCB)
+            {
+                Name (_HID, "PNP0C01")
+                Device (ECDV)
+                {
+                    Name (_HID, "PNP0C09")
+                    Device (CMFC)
+                    {
+                        Name (_HID, "ABC00000")
+                        Method (XMFR, 2, NotSerialized)
+                        {
+                            Name (DLPN, 0x00)
+                            Name (EBID, 0x00)
+                            Name (IDMN, 0x00)
+                            Name (IDPC, 0x00)
+                            Store (0x01, DLPN)
+                        }
+                    }
+                    Method (GTK, 0, NotSerialized)
+                    {
+                        Return (\_SB.PC00.LPCB.ECDV.CMFC.DLPN)
+                    }
+                    Method (GT2, 0, NotSerialized)
+                    {
+                        Return (CMFC.EBID + \PC00.LPCB.ECDV.CMFC.IDMN)
+                    }
+                }
+            }
+        }
+    }
+    Method (CMFC, 1, NotSerialized)
+    {
+        Return (0x00)
+    }
+}
+EOF
+cat > "${TMP}/t8.log" <<'EOF'
+Error    6163 -                Object is created temporarily in another method and cannot be accessed ^  (_SB_.PC00.LPCB.ECDV.CMFC.DLPN)
+Error    6163 -                Object is created temporarily in another method and cannot be accessed ^  (_SB_.PC00.LPCB.ECDV.CMFC.EBID)
+Error    6163 -                Object is created temporarily in another method and cannot be accessed ^  (_SB_.PC00.LPCB.ECDV.CMFC.IDMN)
+Error    6163 -                Object is created temporarily in another method and cannot be accessed ^  (_SB_.PC00.LPCB.ECDV.CMFC.IDPC)
+EOF
+python3 "${PATCHER}" "${TMP}/t8-in.dsl" -o "${TMP}/t8.dsl" \
+    --fix-iasl-log "${TMP}/t8.log" > "${TMP}/t8.patch.log" 2>&1 \
+    || fail "patch_dsdt.py (--fix-iasl-log, structure réelle 6163)"
+! grep -Eq '(^|[^_A-Za-z0-9.\\])CMFC\.(DLPN|EBID|IDMN|IDPC)' "${TMP}/t8.dsl" \
+    || fail "références 6163 relatives non réécrites (test 8)"
+python3 - "${TMP}/t8.dsl" <<'PYEOF' || fail "Name non sortis de XMFR (test 8)"
+import re, sys
+t = open(sys.argv[1]).read()
+m = re.search(r"Method\s*\(\s*XMFR[^)]*\)\s*\{", t)
+o = t.rindex("{", m.start(), m.end())
+depth, j = 0, o
+while True:
+    if t[j] == "{":
+        depth += 1
+    elif t[j] == "}":
+        depth -= 1
+        if depth == 0:
+            break
+    j += 1
+body = t[o:j]
+for n in ("DLPN", "EBID", "IDMN", "IDPC"):
+    assert f"Name ({n}" not in body, f"{n} encore dans XMFR"
+scope = re.search(r"Device\s*\(\s*CMFC[^)]*\)\s*\{", t)
+assert scope, "Device (CMFC) disparu"
+o = t.rindex("{", scope.start(), scope.end())
+depth, j = 0, o
+while True:
+    if t[j] == "{":
+        depth += 1
+    elif t[j] == "}":
+        depth -= 1
+        if depth == 0:
+            break
+    j += 1
+scbody = t[o:j]
+for n in ("DLPN", "EBID", "IDMN", "IDPC"):
+    assert f"Name ({n}" in scbody, f"{n} absent du device CMFC"
+PYEOF
+compile t8 t8.dsl
+pass "test 8 : structure réelle 6163 (scope CMFC + méthode interne) corrigée"
 
 printf '\nTous les tests sont passés.\n'
