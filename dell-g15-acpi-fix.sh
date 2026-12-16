@@ -20,7 +20,7 @@
 # shellcheck disable=SC1112
 set -euo pipefail
 
-VERSION="1.0.8"
+VERSION="1.0.9"
 readonly VERSION
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 readonly SCRIPT_DIR
@@ -174,6 +174,52 @@ cmd_extract() {
     (cd "${TABLES_DIR}" && iasl -d dsdt.dat) || die "Échec de la décompilation de la DSDT."
     [[ -f "${DSDT_SRC}" ]] || die "${DSDT_SRC} introuvable."
     log "DSDT décompilée : ${DSDT_SRC} ($(wc -l < "${DSDT_SRC}") lignes)"
+
+    local ssdt
+    for ssdt in "${TABLES_DIR}"/ssdt*.dat; do
+        [[ -e "${ssdt}" ]] || return 0
+        (cd "${TABLES_DIR}" && iasl -d "$(basename "${ssdt}")") >/dev/null 2>&1 || true
+    done
+    log "SSDT décompilées (si présentes) pour la recherche IETM."
+}
+
+neuter_ssdt_ietm() {
+    # \_SB.IETM et sa méthode _OSC peuvent être définis dans une SSDT (cas
+    # réel du G15 5511 : SSDT3) et non dans la DSDT : la neutralisation doit
+    # alors se faire dans cette table, incluse dans l'override à côté de la
+    # DSDT (le noyau accepte plusieurs tables dans le cpio).
+    local dsl name patched logf
+    shopt -s nullglob
+    for dsl in "${TABLES_DIR}"/ssdt*.dsl; do
+        name="$(basename "${dsl%.dsl}")"
+        patched="${PATCHED_DIR}/${name}.dsl"
+        logf="${PATCHED_DIR}/${name}.neuter.log"
+        if python3 "${PATCHER}" "${dsl}" -o "${patched}" --neuter-ietm > "${logf}" 2>&1 \
+                && grep -q "Neutralisation de" "${logf}"; then
+            if iasl -p "${PATCHED_DIR}/${name}" "${patched}" \
+                    > "${PATCHED_DIR}/${name}.iasl.log" 2>&1 \
+                    && [[ -s "${PATCHED_DIR}/${name}.aml" ]]; then
+                log "SSDT ${name} neutralisée (IETM._OSC) : ${PATCHED_DIR}/${name}.aml"
+            else
+                warn "SSDT ${name} : compilation impossible après neutralisation (journal : ${PATCHED_DIR}/${name}.iasl.log)."
+                rm -f "${PATCHED_DIR}/${name}.aml"
+            fi
+        else
+            rm -f "${patched}" "${logf}"
+        fi
+    done
+    shopt -u nullglob
+}
+
+collect_override_tables() {
+    local cpio_root="${1}" aml
+    cp "${AML_FILE}" "${cpio_root}/kernel/firmware/acpi/dsdt.aml"
+    shopt -s nullglob
+    for aml in "${PATCHED_DIR}"/ssdt*.aml; do
+        cp "${aml}" "${cpio_root}/kernel/firmware/acpi/$(basename "${aml}")"
+        log "Table ajoutée à l'override : $(basename "${aml}")"
+    done
+    shopt -u nullglob
 }
 
 # --- Patch -------------------------------------------------------------------
@@ -203,6 +249,10 @@ cmd_patch() {
     python3 "${PATCHER}" "${DSDT_SRC}" -o "${DSDT_PATCHED}" "${pass_args[@]+"${pass_args[@]}"}"
     [[ -s "${DSDT_PATCHED}" ]] || die "Le patch n'a produit aucun fichier."
     log "DSDT patchée : ${DSDT_PATCHED}"
+
+    if printf '%s\n' "${pass_args[@]+"${pass_args[@]}"}" | grep -q -- '--neuter-ietm'; then
+        neuter_ssdt_ietm
+    fi
 }
 
 # --- Compilation + image d'override -------------------------------------------
@@ -238,7 +288,7 @@ cmd_build() {
     local cpio_root="${BUILD_DIR}/cpio"
     rm -rf "${cpio_root}"
     mkdir -p "${cpio_root}/kernel/firmware/acpi"
-    cp "${AML_FILE}" "${cpio_root}/kernel/firmware/acpi/dsdt.aml"
+    collect_override_tables "${cpio_root}"
     (cd "${cpio_root}" && find kernel | cpio -H newc --create) > "${OVERRIDE_IMG}"
     log "Image d'override prête : ${OVERRIDE_IMG} ($(wc -c < "${OVERRIDE_IMG}") octets)"
     printf '\nPour l’appliquer : sudo ./dell-g15-acpi-fix.sh install\n'
