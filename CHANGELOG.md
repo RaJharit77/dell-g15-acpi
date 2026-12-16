@@ -4,6 +4,17 @@ Toutes les évolutions notables de ce projet sont documentées ici.
 Le format s'inspire de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 et la numérotation suit [SemVer](https://semver.org/lang/fr/).
 
+## [1.0.7] - 2026-12-16
+
+### Corrigé
+- **`all` neutralise désormais automatiquement `\_SB.IETM._OSC`** quand le
+  diagnostic rapporte l'erreur « Aborting method \_SB.IETM._OSC » : après
+  correction du symbole `\_TZ.ETMD` (v1.0.1+) et résolution des Error 6163
+  (v1.0.3 à v1.0.6), cette erreur subsistait au démarrage car `_OSC` ne
+  parvenait pas à terminer son handshake DPTF ; le mode `--neuter-ietm`
+  (retour d'un buffer neutre) est désormais appliqué par `all` sans
+  manipulation manuelle — `patch --neuter-ietm` reste disponible
+
 ## [1.0.6] - 2026-12-16
 
 ### Corrigé
