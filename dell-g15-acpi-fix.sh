@@ -47,6 +47,7 @@ resolve_patcher() {
         "${SCRIPT_DIR}/patch_dsdt.py" \
         "${DELL_G15_ACPI_PATCHER:-}" \
         "/usr/local/share/dell-g15-acpi/patch_dsdt.py" \
+        "/usr/share/dell-g15-acpi/patch_dsdt.py" \
         "${HOME}/.local/share/dell-g15-acpi/patch_dsdt.py"; do
         [[ -n "${candidate}" && -f "${candidate}" ]] && { printf '%s' "${candidate}"; return 0; }
     done
