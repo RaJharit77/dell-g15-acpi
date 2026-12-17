@@ -4,6 +4,19 @@ Toutes les évolutions notables de ce projet sont documentées ici.
 Le format s'inspire de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 et la numérotation suit [SemVer](https://semver.org/lang/fr/).
 
+## [1.0.10] - 2026-12-16
+
+### Corrigé
+
+- `\_SB.IETM._OSC` (AE_NOT_FOUND résiduel) : la SSDT `DptfTb` écrit `\_SB.AAC0`, `\_SB.APSV` et `\_SB.ACRT` sans `CondRefOf`, mais ces symboles ne sont définis ni dans la DSDT ni dans aucune SSDT.
+- Nouvelle option `--externals-from FICHIER1,FICHIER2` : les `External` des SSDT fournies qui ne sont définies nulle part reçoivent un stub dans la DSDT (bon scope, type respecté).
+- `all` alimente cette option automatiquement avec les SSDT définissant `IETM._OSC` quand le diagnostic contient l'erreur `\_SB.IETM._OSC`.
+- Correction de la recherche de `Scope` : backslash et underscores de padding (`\_SB_` vs `_SB`) désormais tolérés, les stubs atterrissent dans le bon scope.
+
+### Tests
+
+- Test 13 : stubs des symboles SSDT non définis, insertion dans `Scope (\_SB)`, recompilation iASL.
+
 ## [1.0.9] - 2026-12-16
 
 ### Ajouté

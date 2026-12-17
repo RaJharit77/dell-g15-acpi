@@ -20,7 +20,7 @@
 # shellcheck disable=SC1112
 set -euo pipefail
 
-VERSION="1.0.9"
+VERSION="1.0.10"
 readonly VERSION
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 readonly SCRIPT_DIR
@@ -236,6 +236,22 @@ cmd_patch() {
         if [[ -n "${diag_syms}" ]]; then
             log "Symboles manquants issus du diagnostic : ${diag_syms}"
             pass_args+=(--symbols "${diag_syms}")
+        fi
+    fi
+    if [[ -f "${DIAG_FILE}" ]] && ! printf '%s\n' "${pass_args[@]+"${pass_args[@]}"}" | grep -q -- '--externals-from'; then
+        if grep -q 'Aborting method .*IETM\._OSC' "${DIAG_FILE}" 2>/dev/null; then
+            local ssdt_files=()
+            local f
+            for f in "${TABLES_DIR}"/ssdt*.dsl; do
+                [[ -f "${f}" ]] || continue
+                if grep -q 'IETM' "${f}" 2>/dev/null && grep -q 'Method (_OSC' "${f}" 2>/dev/null; then
+                    ssdt_files+=("${f}")
+                fi
+            done
+            if ((${#ssdt_files[@]} > 0)); then
+                log "Stubs des symboles SSDT non définis (--externals-from)"
+                pass_args+=(--externals-from "$(paste -sd, <<<"${ssdt_files[@]}")")
+            fi
         fi
     fi
     if [[ -f "${DIAG_FILE}" ]] && ! printf '%s\n' "${pass_args[@]+"${pass_args[@]}"}" | grep -q -- '--neuter-ietm'; then
