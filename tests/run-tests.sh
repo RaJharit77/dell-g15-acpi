@@ -717,7 +717,54 @@ iasl -p "${TMP}/t15/work/patched/dsdt" "${TMP}/t15/work/patched/dsdt.dsl" >/dev/
     || fail "compilation après cmd_patch (test 15)"
 pass "test 15 : cmd_patch complet — diagnostic, externals-from, neuter-ietm"
 
+
+# --- Test 16 : vérification au chemin déclaré + scope parent absent ------------
+
+mkdir -p "${TMP}/t16"
+cat > "${TMP}/t16/dsdt.dsl" <<'EOF'
+DefinitionBlock ("", "DSDT", 2, "DELL  ", "G15DSDT", 0x00000001)
+{
+    Scope (\_SB)
+    {
+        Device (IETM)
+        {
+            Name (_HID, "INTC1040")
+        }
+    }
+}
+EOF
+cat > "${TMP}/t16/ssdt3.dsl" <<'EOF'
+DefinitionBlock ("", "SSDT", 2, "DptfTb", "DptfTabl", 0x00001000)
+{
+    External (_SB_.IETM, DeviceObj)
+    External (_SB_.AAC0, IntObj)
+    External (_SB_.PC00.PAUD.PUAM, MethodObj)
+    Scope (\_SB)
+    {
+        Device (DPTF)
+        {
+            Name (AAC0, 0x05)
+        }
+    }
+}
+EOF
+mkdir -p "${TMP}/t16/patched"
+python3 "${ROOT}/patch_dsdt.py" "${TMP}/t16/dsdt.dsl" -o "${TMP}/t16/patched/dsdt.dsl" \
+    --externals-from "${TMP}/t16/ssdt3.dsl" \
+    || fail "patch --externals-from chemin déclaré (test 16)"
+scope_line=$(grep -n 'Scope (\\_SB)' "${TMP}/t16/patched/dsdt.dsl" | head -1 | cut -d: -f1)
+stub_line=$(grep -n 'Name (AAC0' "${TMP}/t16/patched/dsdt.dsl" | head -1 | cut -d: -f1)
+if [[ -z "${scope_line}" || -z "${stub_line}" || "${stub_line}" -le "${scope_line}" ]]; then
+    fail "AAC0 défini dans un autre scope n'a pas reçu de stub en _SB (test 16)"
+fi
+grep -q "Name (PUAM" "${TMP}/t16/patched/dsdt.dsl" \
+    && fail "stub créé pour un scope parent absent (test 16)"
+iasl -p "${TMP}/t16/patched/dsdt" "${TMP}/t16/patched/dsdt.dsl" >/dev/null 2>&1 \
+    || fail "compilation chemin déclaré (test 16)"
+pass "test 16 : chemin déclaré strict, scope parent absent ignoré"
+
 printf '\nTous les tests sont passés.\n'
+
 
 
 
