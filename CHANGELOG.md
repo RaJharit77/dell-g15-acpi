@@ -4,6 +4,16 @@ Toutes les évolutions notables de ce projet sont documentées ici.
 Le format s'inspire de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 et la numérotation suit [SemVer](https://semver.org/lang/fr/).
 
+## [1.0.12] - 2026-12-17
+
+### Corrigé
+
+- Plantage de `all` (`FileNotFoundError`) : la liste des SSDT passée à `--externals-from` était jointe par des **espaces** au lieu de virgules (`paste -sd, <<<"${tableau}"` produit une ligne unique que `paste` ne peut pas délimiter). La v1.0.11 n'a donc jamais pu injecter les stubs. Remplacé par `printf '%s\n' … | paste -sd, -`.
+
+### Tests
+
+- Test 15 : `cmd_patch` de bout en bout (diagnostic → externals-from → neuter-ietm), qui aurait détecté ce défaut dès la v1.0.10.
+
 ## [1.0.11] - 2026-12-17
 
 ### Corrigé
