@@ -20,7 +20,7 @@
 # shellcheck disable=SC1112
 set -euo pipefail
 
-VERSION="1.0.11"
+VERSION="1.0.12"
 readonly VERSION
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 readonly SCRIPT_DIR
@@ -248,7 +248,7 @@ cmd_patch() {
             done
             if ((${#ssdt_files[@]} > 0)); then
                 log "Stubs des symboles SSDT non définis (--externals-from, ${#ssdt_files[@]} SSDT)"
-                pass_args+=(--externals-from "$(paste -sd, <<<"${ssdt_files[@]}")")
+                pass_args+=(--externals-from "$(printf '%s\n' "${ssdt_files[@]}" | paste -sd, -)")
             fi
         fi
     fi

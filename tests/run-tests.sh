@@ -692,6 +692,32 @@ iasl -p "${TMP}/t14/patched/dsdt" "${TMP}/t14/patched/dsdt.dsl" >/dev/null 2>&1 
     || fail "compilation avec externals sans backslash (test 14)"
 pass "test 14 : externals SSDT sans backslash, stubs aux bons endroits"
 
+
+# --- Test 15 : cmd_patch de bout en bout (liste SSDT jointe par des virgules) --
+
+mkdir -p "${TMP}/t15/work/tables" "${TMP}/t15/work/patched"
+cp "${TMP}/t14/dsdt.dsl" "${TMP}/t15/work/tables/dsdt.dsl"
+cp "${TMP}/t14/ssdt3.dsl" "${TMP}/t15/work/tables/ssdt3.dsl"
+cp "${TMP}/t14/ssdt7.dsl" "${TMP}/t15/work/tables/ssdt7.dsl"
+cat > "${TMP}/t15/work/diagnostic.txt" <<'EOF'
+kernel: ACPI Error: Aborting method \_SB.IETM._OSC due to previous error (AE_NOT_FOUND) (psparse-543)
+kernel: ACPI BIOS Error (bug): Could not resolve symbol [\_TZ.ETMD], AE_NOT_FOUND (psargs-365)
+EOF
+bash -c '
+    set -euo pipefail
+    export DELL_G15_ACPI_WORKDIR="'"${TMP}"'/t15/work"
+    source "'"${ROOT}"'/dell-g15-acpi-fix.sh"
+    cmd_patch
+' > "${TMP}/t15/cmd.log" 2>&1 || { cat "${TMP}/t15/cmd.log"; fail "cmd_patch (test 15)"; }
+grep -q "Name (AAC0" "${TMP}/t15/work/patched/dsdt.dsl" \
+    || fail "stub AAC0 absent via cmd_patch (test 15)"
+grep -q "Name (ETMD" "${TMP}/t15/work/patched/dsdt.dsl" \
+    || fail "stub ETMD absent via cmd_patch (test 15)"
+iasl -p "${TMP}/t15/work/patched/dsdt" "${TMP}/t15/work/patched/dsdt.dsl" >/dev/null 2>&1 \
+    || fail "compilation après cmd_patch (test 15)"
+pass "test 15 : cmd_patch complet — diagnostic, externals-from, neuter-ietm"
+
 printf '\nTous les tests sont passés.\n'
+
 
 
