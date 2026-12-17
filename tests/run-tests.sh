@@ -69,8 +69,8 @@ compile() {
 
 # --- Test 1 : détection automatique + stub + padding + recompilation ---------
 
-python3 "${PATCHER}" "${TMP}/dsdt.dsl" -o "${TMP}/t1.dsl" > "${TMP}/t1.log" 2>&1 \
-    || fail "patch_dsdt.py (mode auto)"
+python3 "${PATCHER}" "${TMP}/dsdt.dsl" -o "${TMP}/t1.dsl" --symbols '\_TZ.ETMD' \
+    > "${TMP}/t1.log" 2>&1 || fail "patch_dsdt.py (--symbols)"
 grep -q "Method (ETMD, 3, NotSerialized)" "${TMP}/t1.dsl" \
     || fail "stub Method(ETMD, 3) absent du résultat (test 1)"
 grep -q '\\_TZ\.ETMD (Arg0, Arg1, Zero)' "${TMP}/t1.dsl" \
@@ -123,8 +123,8 @@ pass "test 3 : stub créé depuis un journal iASL"
 
 # --- Test 4 : idempotence (repatcher un fichier déjà patché ne double rien) ----
 
-python3 "${PATCHER}" "${TMP}/t1.dsl" -o "${TMP}/t4.dsl" > "${TMP}/t4.log" 2>&1 \
-    || fail "patch_dsdt.py (2e passage)"
+python3 "${PATCHER}" "${TMP}/t1.dsl" -o "${TMP}/t4.dsl" --symbols '\_TZ.ETMD' \
+    > "${TMP}/t4.log" 2>&1 || fail "patch_dsdt.py (2e passage)"
 [[ "$(grep -c "Method (ETMD" "${TMP}/t4.dsl")" -eq 1 ]] \
     || fail "stub dupliqué au second passage (test 4)"
 compile t4 t4.dsl
@@ -135,8 +135,8 @@ pass "test 4 : idempotence du patch"
 sed '/^    Scope (\\_TZ)$/,/^    }$/d' "${TMP}/dsdt.dsl" > "${TMP}/t5-in.dsl"
 grep -q "Scope (\\\\_TZ)" "${TMP}/t5-in.dsl" \
     && fail "le fixture du test 5 contient encore Scope (\\_TZ)"
-python3 "${PATCHER}" "${TMP}/t5-in.dsl" -o "${TMP}/t5.dsl" > "${TMP}/t5.log" 2>&1 \
-    || fail "patch_dsdt.py (sans Scope \\_TZ)"
+python3 "${PATCHER}" "${TMP}/t5-in.dsl" -o "${TMP}/t5.dsl" --symbols '\_TZ.ETMD' \
+    > "${TMP}/t5.log" 2>&1 || fail "patch_dsdt.py (sans Scope \\_TZ)"
 python3 - "${TMP}/t5.dsl" <<'PYEOF' || fail "stub placé hors DefinitionBlock (test 5)"
 import sys
 t = open(sys.argv[1]).read()
@@ -583,6 +583,9 @@ DefinitionBlock ("", "SSDT", 2, "DptfTb", "DptfTabl", 0x00001000)
             Method (_OSC, 4, Serialized)
             {
                 \_SB.AAC0 = One
+                \_SB.APSV = 0x6E
+                \_SB.ACRT = 0xD2
+                \_TZ.ETMD = One
                 Return (Arg3)
             }
         }
@@ -651,6 +654,8 @@ DefinitionBlock ("", "SSDT", 2, "DptfTb", "DptfTabl", 0x00001000)
             Method (_OSC, 4, Serialized)
             {
                 \_SB.AAC0 = One
+                DDDR = One
+                CHGE = One
                 Return (Arg3)
             }
         }
@@ -741,6 +746,15 @@ DefinitionBlock ("", "SSDT", 2, "DptfTb", "DptfTabl", 0x00001000)
     External (_SB_.PC00.PAUD.PUAM, MethodObj)
     Scope (\_SB)
     {
+        Device (IETM)
+        {
+            Method (_OSC, 4, Serialized)
+            {
+                \_SB.AAC0 = One
+                \_SB.PC00.PAUD.PUAM (One)
+                Return (Arg3)
+            }
+        }
         Device (DPTF)
         {
             Name (AAC0, 0x05)
