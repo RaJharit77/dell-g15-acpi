@@ -4,6 +4,21 @@ Toutes les évolutions notables de ce projet sont documentées ici.
 Le format s'inspire de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 et la numérotation suit [SemVer](https://semver.org/lang/fr/).
 
+## [1.0.11] - 2026-12-17
+
+### Corrigé
+
+- `--externals-from` restait inopérant sur les tables réelles : les `External` désassemblées par iASL sont écrites **sans** backslash initial (`External (_SB_.AAC0, IntObj)`, `External (DDDR, IntObj)`) et l'expression régulière exigeait `\` en tête. Les stubs n'étaient donc jamais injectés (symptôme : `\_SB.IETM._OSC` toujours avorté après la v1.0.10).
+- Types `External` élargis (`\w+Obj`) : `FieldUnitObj`, `DeviceObj`, `ThermalZoneObj`… étaient ignorés.
+- Les `External` de type Device/ThermalZone/Processor/PowerRes ne reçoivent pas de stub `Name` (références gardées par `CondRefOf` côté DPTF).
+- `leaf_name` : le backslash initial d'un nom racine (`\DDDR`) fuitait dans le stub généré (`Name (\DDDR, …)` — ASL invalide).
+- `all` passe désormais **toutes** les SSDT à `--externals-from` : un symbole défini dans une autre SSDT ne reçoit plus de stub parasite.
+- `defined_in_dsl` reconnaît les unités de champ (`IDMN,   16,`) : plus de stub racine en doublon d'un bloc `Field` existant.
+
+### Tests
+
+- Test 14 : externals SSDT sans backslash (forme réelle iASL), types variés, symbole défini dans une autre SSDT ignoré.
+
 ## [1.0.10] - 2026-12-16
 
 ### Corrigé

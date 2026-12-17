@@ -619,5 +619,79 @@ iasl -p "${TMP}/t13/patched/dsdt" "${TMP}/t13/patched/dsdt.dsl" >/dev/null 2>&1 
     || fail "compilation avec stubs SSDT (test 13)"
 pass "test 13 : stubs des symboles SSDT non définis (--externals-from)"
 
+
+# --- Test 14 : externals SSDT sans backslash initial (forme réelle iASL) -------
+
+mkdir -p "${TMP}/t14"
+cat > "${TMP}/t14/dsdt.dsl" <<'EOF'
+DefinitionBlock ("", "DSDT", 2, "DELL  ", "G15DSDT", 0x00000001)
+{
+    Scope (\_SB)
+    {
+        Device (IETM)
+        {
+            Name (_HID, "INTC1040")
+        }
+    }
+}
+EOF
+cat > "${TMP}/t14/ssdt3.dsl" <<'EOF'
+DefinitionBlock ("", "SSDT", 2, "DptfTb", "DptfTabl", 0x00001000)
+{
+    External (_SB_.IETM, DeviceObj)
+    External (_SB_.AAC0, IntObj)
+    External (DDDR, IntObj)
+    External (CHGE, FieldUnitObj)
+    External (_SB_.TPWR, DeviceObj)
+    External (_TZ_.TZ00, ThermalZoneObj)
+    Scope (\_SB)
+    {
+        Device (IETM)
+        {
+            Method (_OSC, 4, Serialized)
+            {
+                \_SB.AAC0 = One
+                Return (Arg3)
+            }
+        }
+    }
+}
+EOF
+cat > "${TMP}/t14/ssdt7.dsl" <<'EOF'
+DefinitionBlock ("", "SSDT", 2, "DptfTb", "DptfTab7", 0x00001000)
+{
+    Scope (\_SB)
+    {
+        Device (TPWR)
+        {
+            Name (_HID, "INT33A2")
+        }
+    }
+}
+EOF
+mkdir -p "${TMP}/t14/patched"
+python3 "${ROOT}/patch_dsdt.py" "${TMP}/t14/dsdt.dsl" -o "${TMP}/t14/patched/dsdt.dsl" \
+    --externals-from "${TMP}/t14/ssdt3.dsl,${TMP}/t14/ssdt7.dsl" \
+    || fail "patch --externals-from sans backslash (test 14)"
+grep -q "Name (AAC0" "${TMP}/t14/patched/dsdt.dsl" \
+    || fail "stub AAC0 absent (test 14)"
+grep -q "Name (DDDR" "${TMP}/t14/patched/dsdt.dsl" \
+    || fail "stub DDDR absent (test 14)"
+grep -q "Name (CHGE" "${TMP}/t14/patched/dsdt.dsl" \
+    || fail "stub CHGE absent (test 14)"
+grep -q "Name (TPWR" "${TMP}/t14/patched/dsdt.dsl" \
+    && fail "TPWR défini dans une autre SSDT a reçu un stub (test 14)"
+grep -q "Name (IETM" "${TMP}/t14/patched/dsdt.dsl" \
+    && fail "IETM défini dans la DSDT a reçu un stub (test 14)"
+scope_line=$(grep -n 'Scope (\\_SB)' "${TMP}/t14/patched/dsdt.dsl" | head -1 | cut -d: -f1)
+stub_line=$(grep -n 'Name (AAC0' "${TMP}/t14/patched/dsdt.dsl" | head -1 | cut -d: -f1)
+if [[ -z "${scope_line}" || -z "${stub_line}" || "${stub_line}" -le "${scope_line}" ]]; then
+    fail "stub AAC0 hors de Scope (_SB) (test 14)"
+fi
+iasl -p "${TMP}/t14/patched/dsdt" "${TMP}/t14/patched/dsdt.dsl" >/dev/null 2>&1 \
+    || fail "compilation avec externals sans backslash (test 14)"
+pass "test 14 : externals SSDT sans backslash, stubs aux bons endroits"
+
 printf '\nTous les tests sont passés.\n'
+
 
