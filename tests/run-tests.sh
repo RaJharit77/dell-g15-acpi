@@ -551,4 +551,73 @@ grep -q "Return (Buffer (One) { 0x00 })" "${TMP}/work/patched/ssdt3.dsl" \
     || fail "dsdt.aml absent du cpio (test 12)"
 pass "test 12 : IETM en SSDT — _OSC neutralisé et override multi-tables"
 
+
+# --- Test 13 : stubs des symboles SSDT déclarés External mais définis nulle part ---
+
+mkdir -p "${TMP}/t13"
+cat > "${TMP}/t13/dsdt.dsl" <<'EOF'
+DefinitionBlock ("", "DSDT", 2, "DELL  ", "G15DSDT", 0x00000001)
+{
+    Scope (\_SB)
+    {
+        Device (IETM)
+        {
+            Name (_HID, "INTC1040")
+        }
+    }
+}
+EOF
+cat > "${TMP}/t13/ssdt3.dsl" <<'EOF'
+DefinitionBlock ("", "SSDT", 2, "DptfTb", "DptfTabl", 0x00001000)
+{
+    External (\_SB_.IETM, DeviceObj)
+    External (\_SB_.AAC0, IntObj)
+    External (\_SB_.APSV, IntObj)
+    External (\_SB_.ACRT, IntObj)
+    External (\_SB_.ETMD, IntObj)
+    External (\_TZ_.ETMD, IntObj)
+    Scope (\_SB)
+    {
+        Device (IETM)
+        {
+            Method (_OSC, 4, Serialized)
+            {
+                \_SB.AAC0 = One
+                Return (Arg3)
+            }
+        }
+    }
+    Scope (\_TZ)
+    {
+        Method (TZUP, 0)
+        {
+            \_TZ.ETMD = One
+        }
+    }
+}
+EOF
+mkdir -p "${TMP}/t13/patched"
+python3 "${ROOT}/patch_dsdt.py" "${TMP}/t13/dsdt.dsl" -o "${TMP}/t13/patched/dsdt.dsl" \
+    --externals-from "${TMP}/t13/ssdt3.dsl" \
+    || fail "patch --externals-from (test 13)"
+grep -q "Name (AAC0" "${TMP}/t13/patched/dsdt.dsl" \
+    || fail "stub AAC0 absent (test 13)"
+grep -q "Name (APSV" "${TMP}/t13/patched/dsdt.dsl" \
+    || fail "stub APSV absent (test 13)"
+grep -q "Name (ACRT" "${TMP}/t13/patched/dsdt.dsl" \
+    || fail "stub ACRT absent (test 13)"
+grep -q "Name (ETMD" "${TMP}/t13/patched/dsdt.dsl" \
+    || fail "stub ETMD absent (test 13)"
+grep -q "Name (IETM" "${TMP}/t13/patched/dsdt.dsl" \
+    && fail "symbole défini dans la DSDT réinjecté (test 13)"
+scope_line=$(grep -n 'Scope (\\_SB)' "${TMP}/t13/patched/dsdt.dsl" | head -1 | cut -d: -f1)
+stub_line=$(grep -n 'Name (AAC0' "${TMP}/t13/patched/dsdt.dsl" | head -1 | cut -d: -f1)
+if [[ -z "${scope_line}" || -z "${stub_line}" || "${stub_line}" -le "${scope_line}" ]]; then
+    fail "stub AAC0 hors de Scope (_SB) (test 13)"
+fi
+iasl -p "${TMP}/t13/patched/dsdt" "${TMP}/t13/patched/dsdt.dsl" >/dev/null 2>&1 \
+    || fail "compilation avec stubs SSDT (test 13)"
+pass "test 13 : stubs des symboles SSDT non définis (--externals-from)"
+
 printf '\nTous les tests sont passés.\n'
+

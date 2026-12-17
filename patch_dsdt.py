@@ -144,6 +144,29 @@ def detect_missing_symbols(text: str) -> list[str]:
     return missing
 
 
+def symbols_from_externals(text: str, files: list[str]) -> list[dict]:
+    """Symboles déclarés External dans d'autres tables (SSDT) mais définis
+    nulle part (ni DSDT, ni SSDT) : leurs références font avorter les
+    méthodes qui les utilisent (cas réel : \\_SB.AAC0/APSV/ACRT écrits par
+    \\_SB.IETM._OSC d'une SSDT)."""
+    others = ""
+    for f in files:
+        others += Path(f).read_text(encoding="utf-8", errors="replace")
+    missing = []
+    seen = set()
+    for m in EXTERNAL_RE.finditer(others):
+        path, kind, argc = m.group(1), m.group(2), m.group(3)
+        leaf = leaf_name(path)
+        if leaf in seen:
+            continue
+        if defined_in_dsl(text, leaf) or defined_in_dsl(others, leaf):
+            continue
+        seen.add(leaf)
+        missing.append({"path": path, "leaf": leaf, "kind": kind, "argc": argc})
+        log(f"Symbole SSDT défini nulle part : {path} ({kind})")
+    return missing
+
+
 def symbols_from_iasl_log(log_text: str) -> list[str]:
     """Extraire les symboles introuvables d'un journal d'erreurs iASL."""
     syms = []
@@ -292,13 +315,29 @@ def fix_temporary_objects(text: str, paths: list[str]) -> str:
 # Injection de stubs
 # ---------------------------------------------------------------------------
 
+def scope_header_re(path: str) -> re.Pattern:
+    r"""Regex d'un en-tête Scope correspondant au chemin donné.
+
+    Les chemins désassemblés paddent chaque segment sur 4 caractères
+    (`\_SB_`, `\_TZ_`) alors que les en-têtes du DSL écrivent `Scope (_SB)`
+    ou `Scope (\_TZ)` : backslash et underscores de padding sont optionnels.
+    """
+    segs = [s for s in path.strip("\\").split(".") if s]
+    parts = []
+    for seg in segs:
+        base = seg.rstrip("_")
+        pad = len(seg) - len(base)
+        parts.append(re.escape(base) + "_?" * pad)
+    pat = r"Scope\s*\(\s*\\?" + r"\.".join(parts) + r"(?![\w.])\s*\)"
+    return re.compile(pat)
+
+
 def insert_into_scope(text: str, scope_path: str, block: str) -> str:
     """Insère `block` dans Scope(scope_path) existant, sinon dans le
     DefinitionBlock (avant son accolade fermante) : ajouter du code après
     ce bloc produirait un ASL invalide."""
     if scope_path != "\\":
-        pat = re.compile(r"Scope\s*\(\s*" + re.escape(scope_path) + r"\s*\)")
-        m = pat.search(text)
+        m = scope_header_re(scope_path).search(text)
         if m:
             open_idx = text.index("{", m.end())
             close_idx = match_brace(text, open_idx)
@@ -395,7 +434,7 @@ def add_stubs(text: str, symbols: list[dict]) -> tuple[str, list[str]]:
             text = pad_call_sites(text, leaf, argc)
         block = stub_block(leaf, is_method, argc)
         parent = parent_scope(sym["path"])
-        if parent == "\\" or not re.search(r"Scope\s*\(\s*" + re.escape(parent), text):
+        if parent == "\\" or not scope_header_re(parent).search(text):
             parent = "\\_TZ" if leaf == "ETMD" else "\\"
         text = insert_into_scope(text, parent, block)
         added.append(sym["path"])
@@ -455,6 +494,8 @@ def main() -> int:
                    help="Remplace le corps de \\_SB.IETM._OSC par Return(Zero) (radical)")
     p.add_argument("--fix-iasl-log", metavar="LOG",
                    help="Corrige les symboles introuvables signalés dans un journal iASL")
+    p.add_argument("--externals-from", metavar="FICHIER1,FICHIER2",
+                   help="DSL de SSDT dont les External non définies reçoivent un stub")
     p.add_argument("-v", "--verbose", action="store_true")
     args = p.parse_args()
 
@@ -481,6 +522,10 @@ def main() -> int:
             leaf = leaf_name(path)
             if not defined_in_dsl(text, leaf):
                 symbols.append({"path": path, "leaf": leaf, "kind": "UnknownObj", "argc": None})
+
+    if args.externals_from:
+        files = [f.strip() for f in args.externals_from.split(",") if f.strip()]
+        symbols.extend(symbols_from_externals(text, files))
 
     if not symbols and not args.neuter_ietm:
         symbols = detect_missing_symbols(text)
