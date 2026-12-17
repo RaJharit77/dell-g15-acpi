@@ -106,16 +106,20 @@ def count_call_args(text: str, call_idx: int) -> int:
 
 
 def leaf_name(path: str) -> str:
-    return path.rstrip("\\.").split(".")[-1].strip()
+    return path.strip("\\").split(".")[-1].strip()
 
 
 def defined_in_dsl(text: str, leaf: str) -> bool:
-    """Vrai si `leaf` est défini quelque part (Method, Name, Device, ...)."""
+    """Vrai si `leaf` est défini quelque part (Method, Name, Device, ...,
+    y compris unité de champ d'un bloc Field : `IDMN,   16,`)."""
     pat = re.compile(
         r"\b(Method|Name|Device|Scope|Processor|ThermalZone|PowerResource|"
         r"OperationRegion|Field|Mutex|Event|BankField)\s*\(\s*" + re.escape(leaf) + r"\b"
     )
-    return bool(pat.search(text))
+    if pat.search(text):
+        return True
+    field_unit = re.compile(r"^\s*" + re.escape(leaf) + r"\s*,\s*\d+", re.MULTILINE)
+    return bool(field_unit.search(text))
 
 
 # ---------------------------------------------------------------------------
@@ -123,7 +127,7 @@ def defined_in_dsl(text: str, leaf: str) -> bool:
 # ---------------------------------------------------------------------------
 
 EXTERNAL_RE = re.compile(
-    r"External\s*\(\s*(\\[^\s(),]*?)\s*,\s*(MethodObj|IntObj|PkgObj|BuffObj|StrObj|UnknownObj)"
+    r"External\s*\(\s*(\\?[\w.]+?)\s*,\s*(\w+Obj)"
     r"\s*(?:,\s*(\d+))?\s*\)"
 )
 
@@ -154,8 +158,13 @@ def symbols_from_externals(text: str, files: list[str]) -> list[dict]:
         others += Path(f).read_text(encoding="utf-8", errors="replace")
     missing = []
     seen = set()
+    unstubable = {"DeviceObj", "ThermalZoneObj", "ProcessorObj", "PowerResObj"}
     for m in EXTERNAL_RE.finditer(others):
         path, kind, argc = m.group(1), m.group(2), m.group(3)
+        if kind in unstubable:
+            continue
+        if not path.startswith("\\"):
+            path = "\\" + path
         leaf = leaf_name(path)
         if leaf in seen:
             continue

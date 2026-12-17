@@ -20,7 +20,7 @@
 # shellcheck disable=SC1112
 set -euo pipefail
 
-VERSION="1.0.10"
+VERSION="1.0.11"
 readonly VERSION
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 readonly SCRIPT_DIR
@@ -244,12 +244,10 @@ cmd_patch() {
             local f
             for f in "${TABLES_DIR}"/ssdt*.dsl; do
                 [[ -f "${f}" ]] || continue
-                if grep -q 'IETM' "${f}" 2>/dev/null && grep -q 'Method (_OSC' "${f}" 2>/dev/null; then
-                    ssdt_files+=("${f}")
-                fi
+                ssdt_files+=("${f}")
             done
             if ((${#ssdt_files[@]} > 0)); then
-                log "Stubs des symboles SSDT non définis (--externals-from)"
+                log "Stubs des symboles SSDT non définis (--externals-from, ${#ssdt_files[@]} SSDT)"
                 pass_args+=(--externals-from "$(paste -sd, <<<"${ssdt_files[@]}")")
             fi
         fi
