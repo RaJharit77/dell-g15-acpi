@@ -109,6 +109,76 @@ def leaf_name(path: str) -> str:
     return path.strip("\\").split(".")[-1].strip()
 
 
+def normalize_path(path: str) -> str:
+    r"""Normalise un chemin ASL : `\_SB_.AAC0` -> `\_SB.AAC0` (les segments
+    sont paddés sur 4 caractères par le désassembleur)."""
+    segs = [s.rstrip("_") for s in path.strip("\\").split(".") if s.strip()]
+    return "\\" + ".".join(segs) if segs else "\\"
+
+SCOPED_HEADERS_RE = re.compile(
+    r"^\s*(Scope|Device|Processor|ThermalZone|PowerResource)\s*\(\s*(\\?[\w.]+)\s*\)"
+)
+DEFINITION_HEADERS_RE = re.compile(
+    r"^\s*(Method|Name|OperationRegion|Field|Mutex|Event|BankField)\s*\(\s*(\\?[\w.]+)"
+)
+FIELD_UNIT_RE = re.compile(r"^\s*([A-Za-z_][\w]*)\s*,\s*\d+")
+
+
+def definition_paths(text: str) -> dict[str, set[str]]:
+    r"""Chemins complets des objets définis dans le DSL, par feuille.
+
+    Parse ligne à ligne : empile les Scope/Device/... (avec leur profondeur
+    d'accolades), résout les chemins relatifs, enregistre Name/Method/Field
+    et unités de champ à leur scope courant. `\_SB_.AAC0` -> `\_SB.AAC0`.
+    """
+    result: dict[str, set[str]] = {}
+    stack: list[str] = []
+    depths: list[int] = []
+    depth = 0
+    pending: str | None = None
+
+    def record(path: str, leaf: str) -> None:
+        result.setdefault(leaf, set()).add(normalize_path(path))
+
+    for line in text.splitlines():
+        while depths and depth < depths[-1]:
+            stack.pop()
+            depths.pop()
+        cur = stack[-1] if stack else "\\"
+
+        def resolve(path: str) -> str:
+            if path.startswith("\\"):
+                return path
+            return path if cur == "\\" else cur + "." + path
+
+        m = SCOPED_HEADERS_RE.match(line)
+        if m:
+            pending = resolve(m.group(2))
+            if "{" in line:
+                stack.append(normalize_path(pending))
+                depths.append(depth + line.count("{"))
+                pending = None
+            depth += line.count("{") - line.count("}")
+            continue
+        if pending is not None:
+            if "{" in line:
+                stack.append(normalize_path(pending))
+                depths.append(depth + line.count("{"))
+            pending = None
+            depth += line.count("{") - line.count("}")
+            continue
+        m2 = DEFINITION_HEADERS_RE.match(line)
+        if m2:
+            record(resolve(m2.group(2)), leaf_name(m2.group(2)))
+        else:
+            fu = FIELD_UNIT_RE.match(line)
+            if fu:
+                record(resolve(fu.group(1)), fu.group(1))
+        depth += line.count("{") - line.count("}")
+
+    return result
+
+
 def defined_in_dsl(text: str, leaf: str) -> bool:
     """Vrai si `leaf` est défini quelque part (Method, Name, Device, ...,
     y compris unité de champ d'un bloc Field : `IDMN,   16,`)."""
@@ -126,22 +196,31 @@ def defined_in_dsl(text: str, leaf: str) -> bool:
 # Détection des symboles manquants
 # ---------------------------------------------------------------------------
 
+PREDEFINED_ROOT_SCOPES = {"\\_SB", "\\_TZ", "\\_GPE", "\\_PR", "\\_SI"}
+
 EXTERNAL_RE = re.compile(
     r"External\s*\(\s*(\\?[\w.]+?)\s*,\s*(\w+Obj)"
     r"\s*(?:,\s*(\d+))?\s*\)"
 )
 
 
-def detect_missing_symbols(text: str) -> list[str]:
-    """Symboles déclarés External mais jamais définis dans la table."""
+def detect_missing_symbols(text: str, extra_files: list[str] | None = None) -> list[str]:
+    """Symboles déclarés External mais jamais définis au chemin déclaré
+    (ni dans la table, ni dans les tables supplémentaires fournies)."""
+    paths_by_leaf = definition_paths(text)
+    for f in extra_files or []:
+        for leaf, ps in definition_paths(Path(f).read_text(encoding="utf-8", errors="replace")).items():
+            paths_by_leaf.setdefault(leaf, set()).update(ps)
     missing = []
     seen = set()
     for m in EXTERNAL_RE.finditer(text):
         path, kind, argc = m.group(1), m.group(2), m.group(3)
+        if not path.startswith("\\"):
+            path = "\\" + path
         leaf = leaf_name(path)
         if leaf in seen:
             continue
-        if not defined_in_dsl(text, leaf):
+        if normalize_path(path) not in paths_by_leaf.get(leaf, set()):
             seen.add(leaf)
             missing.append({"path": path, "leaf": leaf, "kind": kind, "argc": argc})
             log(f"Symbole manquant détecté : {path} ({kind})")
@@ -156,6 +235,9 @@ def symbols_from_externals(text: str, files: list[str]) -> list[dict]:
     others = ""
     for f in files:
         others += Path(f).read_text(encoding="utf-8", errors="replace")
+    paths_by_leaf = definition_paths(text)
+    for leaf, ps in definition_paths(others).items():
+        paths_by_leaf.setdefault(leaf, set()).update(ps)
     missing = []
     seen = set()
     unstubable = {"DeviceObj", "ThermalZoneObj", "ProcessorObj", "PowerResObj"}
@@ -168,11 +250,11 @@ def symbols_from_externals(text: str, files: list[str]) -> list[dict]:
         leaf = leaf_name(path)
         if leaf in seen:
             continue
-        if defined_in_dsl(text, leaf) or defined_in_dsl(others, leaf):
+        if normalize_path(path) in paths_by_leaf.get(leaf, set()):
             continue
         seen.add(leaf)
         missing.append({"path": path, "leaf": leaf, "kind": kind, "argc": argc})
-        log(f"Symbole SSDT défini nulle part : {path} ({kind})")
+        log(f"Symbole SSDT non défini au chemin déclaré : {path} ({kind})")
     return missing
 
 
@@ -429,10 +511,14 @@ def pad_call_sites(text: str, leaf: str, target: int) -> str:
 
 def add_stubs(text: str, symbols: list[dict]) -> tuple[str, list[str]]:
     added = []
+    unstubable = {"DeviceObj", "ThermalZoneObj", "ProcessorObj", "PowerResObj"}
     for sym in symbols:
         leaf = sym["leaf"]
         if defined_in_dsl(text, leaf):
             log(f"{sym['path']} : déjà défini, stub ignoré")
+            continue
+        if sym["kind"] in unstubable:
+            warn(f"{sym['path']} : type {sym['kind']}, pas de stub possible")
             continue
         lo, hi = call_arity_range(text, leaf)
         ext_argc = int(sym["argc"]) if sym.get("argc") else 0
@@ -443,8 +529,12 @@ def add_stubs(text: str, symbols: list[dict]) -> tuple[str, list[str]]:
             text = pad_call_sites(text, leaf, argc)
         block = stub_block(leaf, is_method, argc)
         parent = parent_scope(sym["path"])
-        if parent == "\\" or not scope_header_re(parent).search(text):
-            parent = "\\_TZ" if leaf == "ETMD" else "\\"
+        if parent != "\\" and not scope_header_re(parent).search(text):
+            if normalize_path(parent) in PREDEFINED_ROOT_SCOPES:
+                pass
+            else:
+                warn(f"{sym['path']} : scope parent {parent} absent de la DSDT, stub ignoré")
+                continue
         text = insert_into_scope(text, parent, block)
         added.append(sym["path"])
         log(f"Stub injecté : {sym['path']} dans {parent} ({'method ' + str(argc) + ' args' if is_method else 'name'})")

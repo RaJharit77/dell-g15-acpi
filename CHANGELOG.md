@@ -4,6 +4,18 @@ Toutes les évolutions notables de ce projet sont documentées ici.
 Le format s'inspire de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 et la numérotation suit [SemVer](https://semver.org/lang/fr/).
 
+## [1.0.13] - 2026-12-17
+
+### Corrigé
+
+- Vérification des définitions **au chemin déclaré** (nouveau parseur `definition_paths` qui empile les `Scope`/`Device` et normalise le padding `\_SB_` → `_SB`) : un objet défini dans un scope différent (ex. `\_SB.DPTF.AAC0`) ne masque plus un `External (\_SB_.AAC0, …)` — c'est ce faux positif qui empêchait les stubs de `\_SB.AAC0/APSV/ACRT`, cibles réelles du bug `_OSC`.
+- La passe de correction iASL ne stubbe plus les types `Device`/`ThermalZone`/`Processor`/`PowerRes` en `Name` : sur la table réelle, elle produisait ~100 stubs parasites puis 36 erreurs 6058 (`Notify` exige Device|Processor|Thermal).
+- Plus de repli des stubs à la racine : si le scope parent n'existe pas dans la DSDT, le stub est ignoré (iASL refuse `Scope` vers un objet inexistant, Error 6161). Seuls les scopes prédéfinis (`\_SB`, `\_TZ`, `\_GPE`, `\_PR`, `\_SI`) peuvent être créés.
+
+### Tests
+
+- Test 16 : définition hors scope ignorée (stub `_SB` quand même créé), scope parent absent sans pollution racine.
+
 ## [1.0.12] - 2026-12-17
 
 ### Corrigé
