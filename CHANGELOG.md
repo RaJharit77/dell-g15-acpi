@@ -4,6 +4,22 @@ Toutes les évolutions notables de ce projet sont documentées ici.
 Le format s'inspire de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 et la numérotation suit [SemVer](https://semver.org/lang/fr/).
 
+## [1.0.9] - 2026-12-16
+
+### Ajouté
+- **Override des SSDT** : `\_SB.IETM` et sa `Method (_OSC)` ne sont pas
+  forcément dans la DSDT — cas réel du G15 5511 où ils viennent d'une
+  SSDT (`External (\_SB_.IETM, DeviceObj)` seul dans la DSDT). `extract`
+  désassemble désormais les SSDT ; quand la neutralisation est demandée,
+  `patch` recherche la SSDT définissant `IETM._OSC`, la neutralise et la
+  compile ; `build` inclut les SSDT neutralisées dans le cpio d'override
+  à côté de la DSDT (le noyau accepte plusieurs tables)
+- `collect_override_tables` factorise la construction du cpio
+
+### Corrigé
+- La neutralisation `--neuter-ietm` s'applique désormais même quand IETM
+  est absent de la DSDT, via la SSDT concernée
+
 ## [1.0.8] - 2026-12-16
 
 ### Corrigé

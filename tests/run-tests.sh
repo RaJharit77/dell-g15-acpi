@@ -507,4 +507,48 @@ PYEOF
 compile t11 t11.dsl
 pass "test 11 : _OSC de \\_SB.IETM neutralisé, leurres intacts"
 
+
+# --- Test 12 : IETM défini dans une SSDT — neutralisation + override multi-tables
+
+cat > "${TMP}/t12-ssdt.dsl" <<'EOF'
+DefinitionBlock ("", "SSDT", 2, "DELL  ", "IetmAcm", 0x00001000)
+{
+    External (_SB_.PC00.LPCB.ECDV.CMFC.DLPN, UnknownObj)
+    Scope (\_SB)
+    {
+        Device (IETM)
+        {
+            Name (_HID, "INTC1044")
+            Method (_OSC, 4, Serialized)
+            {
+                Return (\_SB.PC00.LPCB.ECDV.CMFC.DLPN)
+            }
+        }
+    }
+}
+EOF
+mkdir -p "${TMP}/work/tables" "${TMP}/work/patched" "${TMP}/work/build"
+cp "${TMP}/t12-ssdt.dsl" "${TMP}/work/tables/ssdt3.dsl"
+printf 'DefinitionBlock ("", "DSDT", 2, "DELL  ", "G15DSDT", 0x00000001)\n{\n}\n' \
+    > "${TMP}/work/patched/dsdt.dsl"
+iasl -p "${TMP}/work/build/dsdt" "${TMP}/work/patched/dsdt.dsl" >/dev/null 2>&1 \
+    || fail "compilation DSDT factice (test 12)"
+bash -c '
+    set -euo pipefail
+    export DELL_G15_ACPI_WORKDIR="'"${TMP}"'/work"
+    source "'"${ROOT}"'/dell-g15-acpi-fix.sh"
+    neuter_ssdt_ietm
+    mkdir -p "'"${TMP}"'/work/build/cpio/kernel/firmware/acpi"
+    collect_override_tables "'"${TMP}"'/work/build/cpio"
+' || fail "neuter_ssdt_ietm / collect_override_tables (test 12)"
+[[ -s "${TMP}/work/patched/ssdt3.aml" ]] \
+    || fail "ssdt3.aml non produit (test 12)"
+grep -q "Return (Buffer (One) { 0x00 })" "${TMP}/work/patched/ssdt3.dsl" \
+    || fail "_OSC de la SSDT non neutralisé (test 12)"
+[[ -s "${TMP}/work/build/cpio/kernel/firmware/acpi/ssdt3.aml" ]] \
+    || fail "ssdt3.aml absent du cpio (test 12)"
+[[ -s "${TMP}/work/build/cpio/kernel/firmware/acpi/dsdt.aml" ]] \
+    || fail "dsdt.aml absent du cpio (test 12)"
+pass "test 12 : IETM en SSDT — _OSC neutralisé et override multi-tables"
+
 printf '\nTous les tests sont passés.\n'
