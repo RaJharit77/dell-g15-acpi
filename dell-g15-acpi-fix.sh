@@ -20,7 +20,7 @@
 # shellcheck disable=SC1112
 set -euo pipefail
 
-VERSION="1.0.14"
+VERSION="1.0.15"
 readonly VERSION
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 readonly SCRIPT_DIR
@@ -34,6 +34,8 @@ readonly DSDT_PATCHED="${PATCHED_DIR}/dsdt.dsl"
 readonly AML_FILE="${BUILD_DIR}/dsdt.aml"
 readonly OVERRIDE_IMG="${BUILD_DIR}/acpi_override.img"
 readonly DIAG_FILE="${WORKDIR}/diagnostic.txt"
+readonly MODPROBE_DIR="${DELL_G15_ACPI_MODPROBE_DIR:-/etc/modprobe.d}"
+readonly BYPASS_CONF="dptf-quiet.conf"
 
 # Avertissements iASL couramment produits par la décompilation de tables OEM
 # (non bloquants pour la validité de l'AML recompilé).
@@ -65,6 +67,23 @@ readonly PATCHER
 
 need_root() {
     [[ ${EUID} -eq 0 ]] || die "Cette opération requiert les privilèges root (relancez avec sudo)."
+}
+
+# Avec Secure Boot actif, le noyau ignore l'override ACPI de l'initrd (mode
+# lockdown) : la DSDT corrigée n'est jamais appliquée au boot. Il vaut alors
+# mieux le contournement bypass-dptf.
+check_secure_boot() {
+    local sb=""
+    if command -v mokutil >/dev/null 2>&1; then
+        sb="$(mokutil --sb-state 2>/dev/null || true)"
+    fi
+    if grep -qi 'enabled' <<<"${sb}"; then
+        warn "Secure Boot actif : le noyau bloque l'override ACPI de l'initrd (lockdown),"
+        warn "la DSDT corrigée ne sera PAS appliquée au redémarrage."
+        warn "Contournement sans risque : sudo dell-g15-acpi-fix bypass-dptf"
+        return 1
+    fi
+    return 0
 }
 
 check_patcher() {
@@ -159,7 +178,32 @@ cmd_diagnose() {
         printf 'Si des erreurs « Could not resolve symbol » d’une autre forme apparaissent,\n'
         printf 'le patcheur les traite aussi automatiquement : lancez « all ».\n'
     fi
+    check_secure_boot || true
     log "Rapport complet : ${DIAG_FILE}"
+}
+
+# --- Contournement : désactiver DPTF (pilote appelant _OSC) -------------------
+
+# int3400_thermal est le pilote qui évalue \_SB.IETM._OSC au chargement.
+# Blacklisté, il ne charge plus et l'erreur disparaît des journaux. Sur ces
+# portables, DPTF ne gère rien sous Linux : ventilos et températures restent
+# pilotés par l'EC du firmware (et dell_smm_hwmon).
+cmd_bypass_dptf() {
+    local conf="${MODPROBE_DIR}/${BYPASS_CONF}"
+    if [[ ! -w "${MODPROBE_DIR}" ]]; then
+        need_root
+    fi
+    if [[ -f "${conf}" ]] && grep -q '^blacklist int3400_thermal$' "${conf}"; then
+        log "Blacklist déjà en place : ${conf}"
+    else
+        printf 'blacklist int3400_thermal\n' > "${conf}"
+        chmod 644 "${conf}"
+        log "Blacklist installé : ${conf}"
+    fi
+    log "Effet : le pilote DPTF (int3400_thermal) ne charge plus, \_SB.IETM._OSC n'est plus évalué."
+    log "Sans impact : ventilos et températures restent gérés par l'EC du firmware."
+    log "Prend effet au prochain redémarrage. Pour annuler : sudo rm ${conf}"
+    log "Vérification après reboot : sudo dmesg | grep -iE 'ACPI (BIOS )?Error|IETM'"
 }
 
 # --- Extraction des tables ACPI ----------------------------------------------
@@ -409,6 +453,7 @@ Commandes :
   build       Compile la DSDT corrigée et construit l'image d'override cpio
   install     Ajoute l'override à l'initrd du noyau courant (root requis)
   uninstall   Restaure l'initrd depuis la sauvegarde (root requis)
+  bypass-dptf Désactive le pilote DPTF (contournement sans override, root requis)
   all         deps + diagnose + extract + patch + build + install (root requis)
   help        Affiche cette aide
 
@@ -421,6 +466,7 @@ Variables d'environnement :
   DELL_G15_ACPI_WORKDIR   Répertoire de travail (défaut : ./work)
   DELL_G15_ACPI_PATCHER   Chemin alternatif vers patch_dsdt.py
   DELL_G15_ACPI_INITRD    Chemin d'initrd explicite (défaut : autodétection)
+  DELL_G15_ACPI_MODPROBE_DIR  Répertoire modprobe.d (défaut : /etc/modprobe.d)
 
 Installation système (commande « dell-g15-acpi-fix ») :
   sudo ./install.sh       puis : sudo dell-g15-acpi-fix all
@@ -449,6 +495,7 @@ main() {
         build)      cmd_build ;;
         install)    cmd_install ;;
         uninstall)  cmd_uninstall ;;
+        bypass-dptf) cmd_bypass_dptf ;;
         all)        cmd_all "$@" ;;
         help|-h|--help) usage ;;
         *) err "Commande inconnue : ${cmd}"; usage; exit 1 ;;

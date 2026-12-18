@@ -4,6 +4,17 @@ Toutes les évolutions notables de ce projet sont documentées ici.
 Le format s'inspire de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 et la numérotation suit [SemVer](https://semver.org/lang/fr/).
 
+## [1.0.15] - 2026-12-17
+
+### Ajouté
+
+- Commande **`bypass-dptf`** : blacklist de `int3400_thermal` (le pilote qui évalue `\_SB.IETM._OSC`). Contournement sans override ni initrd : le pilote ne charge plus, l’erreur disparaît des journaux. Sans impact fonctionnel (ventilos/températures gérés par l’EC du firmware). Annulable par `rm /etc/modprobe.d/dptf-quiet.conf`.
+- Détection **Secure Boot / lockdown** dans `diagnose` : avec Secure Boot actif, le noyau ignore l’override ACPI de l’initrd (constaté sur G15 5511 : la table « found in initrd » n’est jamais appliquée, md5 de `/sys/firmware/acpi/tables/DSDT` inchangé). Le diagnostic prévient et oriente vers `bypass-dptf`.
+
+### Variables
+
+- `DELL_G15_ACPI_MODPROBE_DIR` : répertoire modprobe.d cible (défaut `/etc/modprobe.d`, surcharge pour les tests).
+
 ## [1.0.14] - 2026-12-17
 
 ### Corrigé

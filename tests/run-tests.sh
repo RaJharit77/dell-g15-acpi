@@ -777,6 +777,48 @@ iasl -p "${TMP}/t16/patched/dsdt" "${TMP}/t16/patched/dsdt.dsl" >/dev/null 2>&1 
     || fail "compilation chemin déclaré (test 16)"
 pass "test 16 : chemin déclaré strict, scope parent absent ignoré"
 
+# --- Test 17 : bypass-dptf — blacklist idempotent -----------------------------
+
+mkdir -p "${TMP}/t17/modprobe.d"
+bash -c '
+    set -euo pipefail
+    export DELL_G15_ACPI_MODPROBE_DIR="'"${TMP}"'/t17/modprobe.d"
+    source "'"${ROOT}"'/dell-g15-acpi-fix.sh"
+    cmd_bypass_dptf > /dev/null
+    cmd_bypass_dptf > /dev/null
+' || fail "cmd_bypass_dptf (test 17)"
+grep -q '^blacklist int3400_thermal$' "${TMP}/t17/modprobe.d/dptf-quiet.conf" \
+    || fail "fichier de blacklist absent ou incorrect (test 17)"
+[[ "$(grep -c '^blacklist int3400_thermal$' "${TMP}/t17/modprobe.d/dptf-quiet.conf")" -eq 1 ]] \
+    || fail "blacklist dupliqué au second passage (test 17)"
+pass "test 17 : bypass-dptf installe un blacklist idempotent"
+
+
+# --- Test 18 : check_secure_boot — alerte quand Secure Boot est actif --------
+
+mkdir -p "${TMP}/t18/bin"
+cat > "${TMP}/t18/bin/mokutil" <<'EOF'
+#!/bin/sh
+echo "SecureBoot enabled"
+EOF
+chmod +x "${TMP}/t18/bin/mokutil"
+bash -c '
+    set -euo pipefail
+    export PATH="'"${TMP}"'/t18/bin:${PATH}"
+    source "'"${ROOT}"'/dell-g15-acpi-fix.sh"
+    if check_secure_boot; then
+        echo "SECURE_BOOT_PASSED"
+    else
+        echo "SECURE_BOOT_WARNED"
+    fi
+' > "${TMP}/t18/out.txt" 2>&1
+grep -q "SECURE_BOOT_WARNED" "${TMP}/t18/out.txt" \
+    || fail "Secure Boot actif non détecté (test 18)"
+grep -q "bypass-dptf" "${TMP}/t18/out.txt" \
+    || fail "l\u2019alerte ne propose pas bypass-dptf (test 18)"
+pass "test 18 : check_secure_boot avertit et oriente vers bypass-dptf"
+
+
 printf '\nTous les tests sont passés.\n'
 
 
