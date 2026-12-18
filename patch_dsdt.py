@@ -109,6 +109,12 @@ def leaf_name(path: str) -> str:
     return path.strip("\\").split(".")[-1].strip()
 
 
+def leaf_key(leaf: str) -> str:
+    r"""Clé de feuille insensible au padding iASL : `WMI_` == `WMI`
+    (les noms de moins de 4 caractères sont paddés avec `_`)."""
+    return leaf.rstrip("_")
+
+
 def normalize_path(path: str) -> str:
     r"""Normalise un chemin ASL : `\_SB_.AAC0` -> `\_SB.AAC0` (les segments
     sont paddés sur 4 caractères par le désassembleur)."""
@@ -138,7 +144,7 @@ def definition_paths(text: str) -> dict[str, set[str]]:
     pending: str | None = None
 
     def record(path: str, leaf: str) -> None:
-        result.setdefault(leaf, set()).add(normalize_path(path))
+        result.setdefault(leaf_key(leaf), set()).add(normalize_path(path))
 
     for line in text.splitlines():
         while depths and depth < depths[-1]:
@@ -204,40 +210,43 @@ EXTERNAL_RE = re.compile(
 )
 
 
-def detect_missing_symbols(text: str, extra_files: list[str] | None = None) -> list[str]:
-    """Symboles déclarés External mais jamais définis au chemin déclaré
-    (ni dans la table, ni dans les tables supplémentaires fournies)."""
-    paths_by_leaf = definition_paths(text)
-    for f in extra_files or []:
-        for leaf, ps in definition_paths(Path(f).read_text(encoding="utf-8", errors="replace")).items():
-            paths_by_leaf.setdefault(leaf, set()).update(ps)
-    missing = []
-    seen = set()
-    for m in EXTERNAL_RE.finditer(text):
-        path, kind, argc = m.group(1), m.group(2), m.group(3)
-        if not path.startswith("\\"):
-            path = "\\" + path
-        leaf = leaf_name(path)
-        if leaf in seen:
+def osc_referenced_leaves(files: list[str]) -> set[str]:
+    r"""Feuilles référencées dans le corps de `Method (_OSC` des tables qui
+    contiennent IETM. C'est cette méthode qui avorte en AE_NOT_FOUND au
+    runtime : seuls les symboles qu'elle référence ont besoin d'un stub,
+    ce qui évite de stubber des externals inter-tables normales."""
+    leaves: set[str] = set()
+    for f in files:
+        txt = Path(f).read_text(encoding="utf-8", errors="replace")
+        if "IETM" not in txt:
             continue
-        if normalize_path(path) not in paths_by_leaf.get(leaf, set()):
-            seen.add(leaf)
-            missing.append({"path": path, "leaf": leaf, "kind": kind, "argc": argc})
-            log(f"Symbole manquant détecté : {path} ({kind})")
-    return missing
+        m = re.search(r"Method\s*\(\s*_OSC\b", txt)
+        if not m:
+            continue
+        try:
+            i = txt.index("{", m.end())
+            j = match_brace(txt, i)
+        except ValueError:
+            continue
+        for tok in re.findall(r"[A-Za-z_][\w.]*", txt[i:j]):
+            leaves.add(leaf_key(tok.split(".")[-1]))
+    return leaves
 
 
 def symbols_from_externals(text: str, files: list[str]) -> list[dict]:
-    """Symboles déclarés External dans d'autres tables (SSDT) mais définis
-    nulle part (ni DSDT, ni SSDT) : leurs références font avorter les
-    méthodes qui les utilisent (cas réel : \\_SB.AAC0/APSV/ACRT écrits par
-    \\_SB.IETM._OSC d'une SSDT)."""
-    others = ""
-    for f in files:
-        others += Path(f).read_text(encoding="utf-8", errors="replace")
+    r"""Symboles déclarés External dans les SSDT, référencés dans le corps de
+    `Method (_OSC` d'une table contenant IETM, et définis nulle part au chemin
+    déclaré (ni DSDT, ni SSDT) : leurs références font avorter `_OSC`
+    (cas réel : \_SB.AAC0/APSV/ACRT écrits par \_SB.IETM._OSC)."""
+    texts = {f: Path(f).read_text(encoding="utf-8", errors="replace") for f in files}
+    others = "".join(texts.values())
     paths_by_leaf = definition_paths(text)
     for leaf, ps in definition_paths(others).items():
         paths_by_leaf.setdefault(leaf, set()).update(ps)
+    osc_leaves = osc_referenced_leaves(files)
+    if not osc_leaves:
+        log("Aucune méthode _OSC référençant IETM dans les SSDT : passe externals-from sans effet.")
+        return []
     missing = []
     seen = set()
     unstubable = {"DeviceObj", "ThermalZoneObj", "ProcessorObj", "PowerResObj"}
@@ -248,11 +257,16 @@ def symbols_from_externals(text: str, files: list[str]) -> list[dict]:
         if not path.startswith("\\"):
             path = "\\" + path
         leaf = leaf_name(path)
-        if leaf in seen:
+        key = leaf_key(leaf)
+        if key in seen:
             continue
-        if normalize_path(path) in paths_by_leaf.get(leaf, set()):
+        seen.add(key)
+        if key not in osc_leaves:
             continue
-        seen.add(leaf)
+        defined_at = paths_by_leaf.get(key, set())
+        if normalize_path(path) in defined_at:
+            log(f"{path} : définition trouvée ({', '.join(sorted(defined_at))}), stub ignoré")
+            continue
         missing.append({"path": path, "leaf": leaf, "kind": kind, "argc": argc})
         log(f"Symbole SSDT non défini au chemin déclaré : {path} ({kind})")
     return missing
@@ -514,7 +528,7 @@ def add_stubs(text: str, symbols: list[dict]) -> tuple[str, list[str]]:
     unstubable = {"DeviceObj", "ThermalZoneObj", "ProcessorObj", "PowerResObj"}
     for sym in symbols:
         leaf = sym["leaf"]
-        if defined_in_dsl(text, leaf):
+        if defined_in_dsl(text, leaf_key(leaf)):
             log(f"{sym['path']} : déjà défini, stub ignoré")
             continue
         if sym["kind"] in unstubable:
@@ -608,7 +622,7 @@ def main() -> int:
         log_text = Path(args.fix_iasl_log).read_text(encoding="utf-8", errors="replace")
         for path in symbols_from_iasl_log(log_text):
             leaf = leaf_name(path)
-            if not defined_in_dsl(text, leaf):
+            if not defined_in_dsl(text, leaf_key(leaf)):
                 symbols.append({"path": path, "leaf": leaf, "kind": "UnknownObj", "argc": None})
                 log(f"Symbole iASL manquant : {path}")
         temps = temporary_objects_from_iasl_log(log_text)
@@ -619,15 +633,12 @@ def main() -> int:
     if args.symbols:
         for path in [s.strip() for s in args.symbols.split(",") if s.strip()]:
             leaf = leaf_name(path)
-            if not defined_in_dsl(text, leaf):
+            if not defined_in_dsl(text, leaf_key(leaf)):
                 symbols.append({"path": path, "leaf": leaf, "kind": "UnknownObj", "argc": None})
 
     if args.externals_from:
         files = [f.strip() for f in args.externals_from.split(",") if f.strip()]
         symbols.extend(symbols_from_externals(text, files))
-
-    if not symbols and not args.neuter_ietm:
-        symbols = detect_missing_symbols(text)
 
     if symbols:
         text, added = add_stubs(text, symbols)

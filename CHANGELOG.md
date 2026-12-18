@@ -4,6 +4,20 @@ Toutes les évolutions notables de ce projet sont documentées ici.
 Le format s'inspire de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 et la numérotation suit [SemVer](https://semver.org/lang/fr/).
 
+## [1.0.14] - 2026-12-17
+
+### Corrigé
+
+- Fin de la passe de repli `detect_missing_symbols` dans le correcteur iASL : sur la table réelle, elle stubbait ~160 externals inter-tables normales (PF00-15, BGIA, `_TSD`…) et provoquait 14 erreurs de compilation (6105 `Package` requis, 6058 `Notify`, 6074 doublon `WMI`/`WMI_`). La passe de correction ne stubbe plus que ce que iASL signale explicitement.
+- La passe `--externals-from` est restreinte aux symboles **référencés dans le corps de `Method (_OSC`** des SSDT contenant IETM (la méthode qui avorte en AE_NOT_FOUND) : rayon ~4 symboles au lieu de ~90, zéro stub parasite.
+- Clés de feuilles normalisées (`WMI_` ≡ `WMI`, padding iASL à 4 caractères) dans `definition_paths`, `defined_in_dsl` et la passe externals-from.
+- Diagnostic : quand un symbole `_OSC` est cru défini au chemin déclaré, l'emplacement exact de la définition est journalisé.
+
+### Tests
+
+- Tests 1/4/5 : symbole explicite `--symbols '\_TZ.ETMD'` (le mode auto n'existe plus).
+- Tests 13/14/16 : les fixtures `_OSC` référencent les symboles stubbés (nouveau filtrage).
+
 ## [1.0.13] - 2026-12-17
 
 ### Corrigé
