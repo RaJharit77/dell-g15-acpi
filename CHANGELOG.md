@@ -4,6 +4,16 @@ Toutes les évolutions notables de ce projet sont documentées ici.
 Le format s'inspire de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 et la numérotation suit [SemVer](https://semver.org/lang/fr/).
 
+## [1.0.16] - 2026-12-26
+
+### Ajouté
+
+- Commande **`disk-health`** : santé du SSD NVMe en une commande (SMART : erreurs média, spare, usure ; et comptage des `resetting controller` du boot courant). Verdicts : `CONTROLLER_FAULT` (contrôleur NVMe défaillant → sauvegarde + garantie/remplacement), `SPARE_EXHAUSTED`, `MEDIA_WATCH`, `OK`. Née du diagnostic du G15 5511 : SSD Kioxia OEM dont le contrôleur décroche en session (« persistent internal error »), cause des freezes/plantages malgré APST/ASPM désactivés et firmware à jour.
+
+### Variables
+
+- `DELL_G15_ACPI_NVME_DEV` : périphérique NVMe à inspecter (défaut `/dev/nvme0`).
+
 ## [1.0.15] - 2026-12-17
 
 ### Ajouté

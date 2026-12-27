@@ -20,7 +20,7 @@
 # shellcheck disable=SC1112
 set -euo pipefail
 
-VERSION="1.0.15"
+VERSION="1.0.16"
 readonly VERSION
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 readonly SCRIPT_DIR
@@ -36,6 +36,7 @@ readonly OVERRIDE_IMG="${BUILD_DIR}/acpi_override.img"
 readonly DIAG_FILE="${WORKDIR}/diagnostic.txt"
 readonly MODPROBE_DIR="${DELL_G15_ACPI_MODPROBE_DIR:-/etc/modprobe.d}"
 readonly BYPASS_CONF="dptf-quiet.conf"
+readonly NVME_DEV="${DELL_G15_ACPI_NVME_DEV:-/dev/nvme0}"
 
 # Avertissements iASL couramment produits par la décompilation de tables OEM
 # (non bloquants pour la validité de l'AML recompilé).
@@ -204,6 +205,75 @@ cmd_bypass_dptf() {
     log "Sans impact : ventilos et températures restent gérés par l'EC du firmware."
     log "Prend effet au prochain redémarrage. Pour annuler : sudo rm ${conf}"
     log "Vérification après reboot : sudo dmesg | grep -iE 'ACPI (BIOS )?Error|IETM'"
+}
+
+# --- Santé du disque NVMe ------------------------------------------------------
+
+# Verdict à partir des indicateurs collectés :
+#   resets    : "resetting controller" dans le boot courant (contrôleur NVMe)
+#   media_err : compteur SMART "Media and Data Integrity Errors"
+#   spare     : "Available Spare" en %
+disk_verdict() {
+    local resets="$1" media_err="$2" spare="$3"
+    if ((resets > 0)); then
+        printf 'CONTROLLER_FAULT'
+    elif ((spare < 10)); then
+        printf 'SPARE_EXHAUSTED'
+    elif ((media_err > 0)); then
+        printf 'MEDIA_WATCH'
+    else
+        printf 'OK'
+    fi
+}
+
+cmd_disk_health() {
+    command -v smartctl >/dev/null 2>&1 || die "smartctl requis : sudo apt install smartmontools"
+    [[ -e "${NVME_DEV}" ]] || die "Périphérique ${NVME_DEV} introuvable (ajustez DELL_G15_ACPI_NVME_DEV)."
+
+    local smart_out
+    smart_out="$(smartctl -a "${NVME_DEV}" 2>/dev/null || true)"
+
+    local model firmware media_err spare pct_used resets
+    model="$(grep -m1 'Model Number' <<<"${smart_out}" | cut -d: -f2- | xargs || true)"
+    firmware="$(grep -m1 'Firmware Version' <<<"${smart_out}" | cut -d: -f2- | xargs || true)"
+    media_err="$(grep -m1 'Media and Data Integrity' <<<"${smart_out}" | grep -oE '[0-9][0-9 ]*' | tr -d ' ' || true)"
+    spare="$(grep -m1 'Available Spare:' <<<"${smart_out}" | grep -oE '[0-9]+' || true)"
+    pct_used="$(grep -m1 'Percentage Used' <<<"${smart_out}" | grep -oE '[0-9]+' || true)"
+    resets="$(dmesg 2>/dev/null | grep -c 'resetting controller' || true)"
+    media_err="${media_err:-0}"; spare="${spare:-100}"; pct_used="${pct_used:-0}"
+    [[ "${resets}" =~ ^[0-9]+$ ]] || resets=0
+
+    printf '\nSanté du disque NVMe (%s) :\n' "${NVME_DEV}"
+    printf '  Modèle                     : %s (firmware %s)\n' "${model:-?}" "${firmware:-?}"
+    printf '  Media and Data Integrity   : %s\n' "${media_err}"
+    printf '  Available Spare            : %s %%\n' "${spare}"
+    printf '  Percentage Used            : %s %%\n' "${pct_used}"
+    printf '  Resets contrôleur (boot)   : %s\n' "${resets}"
+
+    local verdict
+    verdict="$(disk_verdict "${resets}" "${media_err}" "${spare}")"
+    case "${verdict}" in
+        CONTROLLER_FAULT)
+            err "Verdict : contrôleur NVMe défaillant (${resets} reset(s) durant cette session)."
+            warn "Chaque reset gèle les I/O plusieurs secondes (frees, plantages en jeu) et"
+            warn "peut corrompre les écritures en cours. Ce défaut matériel ne se corrige"
+            warn "pas par logiciel (APST/ASPM/firmware déjà couverts)."
+            printf 'Actions : 1) sauvegarde immédiate des données\n'
+            printf '          2) vérification garantie Dell avec le Service Tag\n'
+            printf '          3) sinon remplacement du SSD (M.2 2280 NVMe)\n'
+            ;;
+        SPARE_EXHAUSTED)
+            err "Verdict : réserve de rechange du SSD épuisée (${spare} %%)."
+            printf 'Actions : sauvegarde immédiate puis remplacement du SSD.\n'
+            ;;
+        MEDIA_WATCH)
+            warn "Verdict : ${media_err} erreur(s) média cumulée(s), sans reset contrôleur."
+            printf 'Actions : surveiller (ce chiffre doit rester stable), sauvegarde régulière.\n'
+            ;;
+        *)
+            log "Verdict : disque sain (aucun reset, aucune alerte SMART)."
+            ;;
+    esac
 }
 
 # --- Extraction des tables ACPI ----------------------------------------------
@@ -454,6 +524,7 @@ Commandes :
   install     Ajoute l'override à l'initrd du noyau courant (root requis)
   uninstall   Restaure l'initrd depuis la sauvegarde (root requis)
   bypass-dptf Désactive le pilote DPTF (contournement sans override, root requis)
+  disk-health Vérifie la santé du SSD NVMe (SMART + resets contrôleur)
   all         deps + diagnose + extract + patch + build + install (root requis)
   help        Affiche cette aide
 
@@ -467,6 +538,7 @@ Variables d'environnement :
   DELL_G15_ACPI_PATCHER   Chemin alternatif vers patch_dsdt.py
   DELL_G15_ACPI_INITRD    Chemin d'initrd explicite (défaut : autodétection)
   DELL_G15_ACPI_MODPROBE_DIR  Répertoire modprobe.d (défaut : /etc/modprobe.d)
+  DELL_G15_ACPI_NVME_DEV  Périphérique NVMe à inspecter (défaut : /dev/nvme0)
 
 Installation système (commande « dell-g15-acpi-fix ») :
   sudo ./install.sh       puis : sudo dell-g15-acpi-fix all
@@ -496,6 +568,7 @@ main() {
         install)    cmd_install ;;
         uninstall)  cmd_uninstall ;;
         bypass-dptf) cmd_bypass_dptf ;;
+        disk-health) cmd_disk_health ;;
         all)        cmd_all "$@" ;;
         help|-h|--help) usage ;;
         *) err "Commande inconnue : ${cmd}"; usage; exit 1 ;;

@@ -819,6 +819,53 @@ grep -q "bypass-dptf" "${TMP}/t18/out.txt" \
 pass "test 18 : check_secure_boot avertit et oriente vers bypass-dptf"
 
 
+# --- Test 19 : disk-health — verdict contrôleur défaillant (bout en bout) -----
+
+mkdir -p "${TMP}/t19/bin" "${TMP}/t19/dev"
+cat > "${TMP}/t19/bin/smartctl" <<'EOF'
+#!/bin/sh
+cat <<'SMART'
+Model Number:                       OM3PGP4-AD NVMe KDI 512GB
+Firmware Version:                   41300004
+Critical Warning:                   0x00
+Available Spare:                    100%
+Available Spare Threshold:          50%
+Percentage Used:                    16%
+Media and Data Integrity Errors:    1 221
+SMART
+EOF
+cat > "${TMP}/t19/bin/dmesg" <<'EOF'
+#!/bin/sh
+echo "[   64.289917] nvme nvme0: resetting controller due to persistent internal error"
+echo "[  666.443217] nvme nvme0: resetting controller due to persistent internal error"
+echo "unrelated line"
+EOF
+chmod +x "${TMP}/t19/bin/smartctl" "${TMP}/t19/bin/dmesg"
+touch "${TMP}/t19/dev/nvme0"
+bash -c '
+    set -euo pipefail
+    export PATH="'"${TMP}"'/t19/bin:${PATH}"
+    export DELL_G15_ACPI_NVME_DEV="'"${TMP}"'/t19/dev/nvme0"
+    source "'"${ROOT}"'/dell-g15-acpi-fix.sh"
+    disk_verdict 3 1221 100
+' > "${TMP}/t19/v.txt"
+grep -q "CONTROLLER_FAULT" "${TMP}/t19/v.txt" || fail "disk_verdict ne détecte pas le défaut contrôleur (test 19)"
+bash -c '
+    set -euo pipefail
+    export PATH="'"${TMP}"'/t19/bin:${PATH}"
+    export DELL_G15_ACPI_NVME_DEV="'"${TMP}"'/t19/dev/nvme0"
+    source "'"${ROOT}"'/dell-g15-acpi-fix.sh"
+    cmd_disk_health
+' > "${TMP}/t19/out.txt" 2>&1
+grep -q "Resets contrôleur (boot)   : 2" "${TMP}/t19/out.txt" \
+    || fail "comptage des resets incorrect (test 19)"
+grep -q "Media and Data Integrity   : 1221" "${TMP}/t19/out.txt" \
+    || fail "parsing du compteur média incorrect (test 19)"
+grep -q "garantie Dell" "${TMP}/t19/out.txt" \
+    || fail "conseil garantie absent (test 19)"
+pass "test 19 : disk-health détecte le défaut contrôleur et conseille garantie/remplacement"
+
+
 printf '\nTous les tests sont passés.\n'
 
 
